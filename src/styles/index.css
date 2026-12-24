@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #0f1115;
+  --color-panel: #14171d;
+  --color-panel-2: #1c212b;
+  --color-line: #232833;
+  --color-ink: #d7dae0;
+  --color-muted: #8b93a3;
+  --color-accent: #f0b429;
+  --color-accent-2: #ffd166;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Dark scrollbars */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #2a3140;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3a4356;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Editor area selects text normally even though app chrome disables selection */
+.cm-editor {
+  user-select: text;
+}
+
+/* Keep the stylesheet referenced so Tailwind always emits base utilities used above */
+.cm-editor .cm-content {
+  caret-color: var(--color-accent);
+}
