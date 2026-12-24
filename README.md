@@ -5,7 +5,7 @@
 - 方案文档：[docs/plan.md](docs/plan.md)
 - 命名记录：[docs/naming.md](docs/naming.md)
 
-## 当前状态：M0 + M1 + M2 + M3 + M4
+## 当前状态：M0 + M1 + M2 + M3 + M4 + M5
 
 **M0 骨架**
 - Tauri 2 + Vite + React + TypeScript + Zustand + Tailwind CSS 4
@@ -41,7 +41,7 @@
 - 差异视图：统一 / 并排切换、旧/新行号、增删着色与懒加载语法高亮；支持暂存区、工作区、未跟踪、冲突文件及历史提交差异；`Esc` 关闭
 - 远程操作：抓取 / 拉取 / 推送（带忙碌状态与结果提示）；首次推送自动 `-u` 设置上游；拉取产生冲突时提示错误并在变更列表列出冲突文件
 - 多根仓库：每个根目录独立检测 Git 仓库，多仓库时侧栏提供仓库切换；保存文件、外部文件变更、切换标签时自动刷新状态
-- 实现：通过 Rust 异步命令调用系统 `git` CLI（不引入 libgit2，不阻塞 UI）
+- 实现：读操作（仓库发现与 `git status`）走 Rust `git2`（libgit2，进程内，不再为每次刷新 spawn 进程）；分支 / 暂存 / 丢弃 / diff / 提交 / 远程等写操作走系统 `git` CLI，复用 credential helper、SSH agent 与 hooks
 
 **M4 AI 审阅与全局搜索**
 - Hunk 级暂存 / 丢弃 / 取消暂存：差异视图每个更改块标题行提供图标按钮；后端通过 stdin 把「文件头 + 单个 hunk 原文」交给 `git apply --recount`（`--cached` 暂存 / `--cached --reverse` 取消暂存 / `--reverse` 丢弃工作区块），丢弃前确认；操作后自动刷新状态并重载 diff
@@ -51,6 +51,31 @@
 - 文件名搜索跨项目：沿用 `Ctrl+P` 快速打开，跨所有根模糊搜索并在结果中显示「根/相对路径」
 - 命令面板新增「搜索: 全局内容搜索…」「Git: 审阅更改（逐块暂存 / 丢弃）」
 - 界面与体验同步优化：暗色主背景 `rgb(26,26,30)`，浅色主背景 `#ffffff`、浅色侧栏 / 标题栏 / 状态栏 `rgb(244,244,246)`，编辑器与滚动条配色同步；自建无边框标题栏（应用标识、当前文件与未保存圆点、拖拽 / 双击最大化、最小化 / 最大化(还原) / 关闭按钮、八方向透明缩放热区）；Git 远程操作、整组与行内操作、分支操作、差异视图工具栏及 hunk 操作等按钮图标化（保留 `aria-label` / `title`）；修复 `.git` 目录监听事件引发的刷新反馈循环
+
+**M5 打磨发布**
+- 合并冲突指引：Git 侧栏显示冲突引导卡（冲突文件数 / 正在进行的合并、变基或拣选、三步解决指引、「打开冲突文件」与「放弃合并 / 变基 / 拣选」确认）；冲突行提供「编辑冲突文件」「标记已解决」图标按钮；后端 `git_abort_operation` 可回滚进行中的合并 / 变基 / 拣选
+- 编辑器冲突横幅：自动识别冲突文件或 `<<<<<<<` / `=======` / `>>>>>>>` 标记，显示「上一处 / 下一处」跳转与当前序号；仍有标记时禁用「标记冲突已解决」，清除标记后变为可点击并 `git add` 暂存文件
+- 快捷键全量：`F1` 打开快捷键面板（按文件 / 导航与面板 / 编辑 / 布局与 Git 分组），`Ctrl+Shift+S` 保存所有文件，`Ctrl+Shift+E` 资源管理器，`Ctrl+Shift+G` Git 变更，`Ctrl+Shift+,` 打开设置文件，`Ctrl+Tab` / `Ctrl+Shift+Tab` 循环标签，``Ctrl+` `` 在当前目录打开外部终端，`F2` 性能面板；命令面板同步注册全部新命令
+- 错误态：全局 `ErrorBoundary` 捕获渲染错误并可复制错误信息 / 重新加载界面；差异视图加载失败提供「重试加载差异」；缺失文件与终端打开失败给出明确状态栏错误
+- 性能与调试：`?perf` 启动参数或 `F2` 打开性能面板，实时显示 FPS、最长帧、卡顿帧、单帧输入延迟、JS 堆内存、DOM 节点数，以及启动打点（`boot` / `first-frame` / `init-done` 等）和 `file-open` / `list-dir` / `git-status` / `search-first-result` / `search-total` 耗时；`window.__pantalaPerf` 供基准脚本读取
+- 性能优化：WebView2 关闭无用特性并启用 `--disable-gpu --in-process-gpu` 等参数降低空闲内存；内容搜索改为并行 `ignore` 遍历 + 字节正则 + 原子全局配额；`list_dir` 直接 `read_dir` 并直接应用 `.ignore` / `.gitignore` / `.git/info/exclude` / 全局 gitignore 规则（1000 目录一级列表从 ~800 ms 降到 ~20 ms）；`git status` 改用 libgit2 并跳过 IPC 传输绝对路径；大文件编辑延迟全文同步到 store，保存时从编辑器状态取最新文本，输入延迟稳定在一帧内
+- 打包与图标：新增 `assets/icon.svg` 并通过 `pnpm tauri icon` 生成 Windows / macOS 图标；NSIS + MSI 双语产物配置 publisher、描述、DeveloperTool 分类与 WebView2 下载引导；额外生成绿色便携版 zip
+- 性能基准（release 构建，基准夹具见开发记录）：
+
+| 指标 | 目标 | 实测 |
+|---|---|---|
+| 安装包 | < 15 MB（MSI） | MSI **5.89 MiB**；NSIS 3.89 MiB；便携版 zip 5.0 MiB |
+| 冷启动到可输入 | < 0.8 s | 屏幕捕获启动到首帧绘制：全新配置 719 ms，复用配置 419–681 ms；页面内 `first-frame` 246–346 ms、`init-done` 294–564 ms（20 标签） |
+| 空闲内存（3 项目 / 20 标签） | < 120 MB | 私有工作集合计 **100.4 MB**（任务管理器「内存」口径；PrivatePageCount 合计 145.8 MB、WorkingSet 合计 414.2 MB） |
+| 打开 10 万文件仓库 | 侧栏首屏 < 300 ms，不卡 | `init-start → root-painted` **75.8 ms**，`list_dir` 一级 1000 目录 21 ms |
+| 1 GB 内容搜索（排除 node_modules） | 首条 < 150 ms，1 s 内出完大部分 | 首条 **36.1 ms**，总计 **726.7 ms**（220 文件 / 220 处；二次 30.8 / 556.8 ms） |
+| Git status（5000 变更文件） | < 150 ms | **76.2 ms**（系统 `git status` 基线约 187–203 ms） |
+| 1 MB 单文件语法高亮 | 滚动不掉帧 | 滚动 75.3 fps，平均帧 13.34 ms，最长帧 13.5 ms，>33 ms 帧 0；高亮 span 189 |
+| 输入到上屏延迟 | < 16 ms（一帧） | 单帧测量最大 **12.7 ms**（面板峰值 12.5 ms，样本 9.4–12.7 ms） |
+
+> 说明：性能数值用 release 可执行文件 + CDP 基准脚本测得。CDP 调试端口会显著推迟 WebView2 导航开始时间，因此冷启动同时用无调试端口的外部屏幕采集核对；内存采用 Windows 任务管理器展示的私有工作集口径。基准在 Windows 11 / WebView2 上进行，不同机器与后台负载会有波动。
+
+E2E 回归：M5 43 项、M4 66 项、M3 59 项、M3-extra 22 项全部通过。
 
 ## 开发
 
@@ -75,20 +100,26 @@ src/
   components/GotoLine.tsx        跳转到行（Ctrl+G）
   components/SearchPanel.tsx     全局内容搜索侧栏（Ctrl+Shift+F）
   components/SettingsPanel.tsx   设置面板
+  components/ShortcutsPanel.tsx  快捷键面板（F1）
+  components/PerfPanel.tsx       性能面板（F2 / ?perf）
+  components/ConflictBanner.tsx  编辑器冲突标记导航与标记已解决
+  components/ErrorBoundary.tsx   全局错误边界
   components/PendingCloseDialog.tsx 未保存标签关闭确认
   components/QuickOpen.tsx Ctrl+P 快速打开
   components/StatusBar.tsx 状态栏
   stores/workspace.ts      Zustand 工作区状态（多根、树缓存、标签/分栏、设置、文件操作）
   stores/git.ts            Zustand Git 状态（仓库状态、分支、日志、差异视图/审阅、hunk 操作、远程操作）
   stores/search.ts         Zustand 内容搜索状态（流式结果、选项、取消）
-  lib/                     Tauri 命令封装、语言懒加载、会话、设置、模糊匹配、编辑器状态/搜索/缩进指南/列选择/主题、diff 解析/高亮/提交图
+  lib/                     Tauri 命令封装、语言懒加载、会话、设置、模糊匹配、编辑器状态/搜索/缩进指南/列选择/主题、diff 解析/高亮/提交图、性能打点
   styles/index.css         深色 / 浅色主题与 Tailwind
+assets/icon.svg            应用图标源文件（1024×1024）
 src-tauri/
-  src/commands/fs.rs       list_dir（ignore 规则）/ 读写 / 新建 / 重命名 / 回收站 / 资源管理器
-  src/commands/git.rs      Git：状态 / 分支 / 暂存 / 丢弃 / 补丁应用 / diff / 提交 / 日志 / 拉取推送
+  src/commands/fs.rs       list_dir（直接 read_dir + ignore 规则）/ 读写 / 新建 / 重命名 / 回收站 / 资源管理器
+  src/commands/git.rs      Git：libgit2 状态/仓库发现，CLI 分支 / 暂存 / 丢弃 / 补丁应用 / diff / 提交 / 日志 / 拉取推送 / 放弃合并
   src/commands/watch.rs    notify 目录监听 + 300 ms 防抖合并（忽略 .git）
-  src/commands/search.rs   快速打开与内容搜索流式推送 + 取消
+  src/commands/search.rs   快速打开与并行内容搜索流式推送 + 取消
+  src/commands/terminal.rs 在系统终端打开当前目录
   src/commands/clipboard.rs 系统剪贴板
-  tauri.conf.json          窗口与打包配置（无边框窗口）
+  tauri.conf.json          窗口、WebView2 参数与打包配置（无边框窗口）
   capabilities/default.json 权限（对话框 + 自建标题栏所需窗口控制/拖拽/缩放）
 ```

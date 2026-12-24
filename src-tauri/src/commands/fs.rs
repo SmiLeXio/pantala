@@ -1,9 +1,11 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ignore::WalkBuilder;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use ignore::{Match, WalkBuilder};
 use serde::{Deserialize, Serialize};
 
 use super::error::AppError;
@@ -40,8 +42,80 @@ pub fn walk_builder(root: &Path, options: ListOptions, max_depth: Option<usize>)
     builder
 }
 
+/// Global gitignore matcher, built at most once (reading git config is not free).
+fn global_gitignore() -> &'static Gitignore {
+    static GLOBAL: OnceLock<Gitignore> = OnceLock::new();
+    GLOBAL.get_or_init(|| Gitignore::global().0)
+}
+
+/// Build ignore matchers for `dir` and its ancestors, deepest first.
+/// Mirrors the rules `WalkBuilder` applies for a shallow listing (.ignore,
+/// .gitignore, repo-local exclude and the global gitignore).
+fn ignore_matchers(dir: &Path) -> Vec<Gitignore> {
+    let mut out = Vec::new();
+    let mut cur = Some(dir);
+    while let Some(d) = cur {
+        let has_ignore = d.join(".ignore").is_file();
+        let has_gitignore = d.join(".gitignore").is_file();
+        let exclude = d.join(".git").join("info").join("exclude");
+        let has_exclude = exclude.is_file();
+        if has_ignore || has_gitignore || has_exclude {
+            let mut builder = GitignoreBuilder::new(d);
+            // Same directory: .ignore takes precedence over .gitignore, and the
+            // repo-local exclude file is the weakest of the three.
+            if has_gitignore {
+                let _ = builder.add(&d.join(".gitignore"));
+            }
+            if has_exclude {
+                let _ = builder.add(&exclude);
+            }
+            if has_ignore {
+                let _ = builder.add(&d.join(".ignore"));
+            }
+            if let Ok(gi) = builder.build() {
+                if !gi.is_empty() {
+                    out.push(gi);
+                }
+            }
+        }
+        cur = d.parent();
+    }
+    out
+}
+
+fn is_ignored(path: &Path, is_dir: bool, matchers: &[Gitignore]) -> bool {
+    for gi in matchers {
+        match gi.matched(path, is_dir) {
+            Match::Ignore(_) => return true,
+            Match::Whitelist(_) => return false,
+            Match::None => {}
+        }
+    }
+    matches!(global_gitignore().matched(path, is_dir), Match::Ignore(_))
+}
+
+#[cfg(windows)]
+fn has_hidden_attribute(entry: &fs::DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    entry
+        .metadata()
+        .map(|md| md.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn has_hidden_attribute(_entry: &fs::DirEntry) -> bool {
+    false
+}
+
 /// List one directory level (non-recursive), applying .gitignore/.ignore and hidden rules.
 /// Directories first, then by name (case-insensitive).
+///
+/// This reads the directory with `fs::read_dir` and applies ignore rules
+/// directly. `ignore::WalkBuilder` adds noticeable per-entry overhead on
+/// Windows, which made large single directories (e.g. 1000 modules) take
+/// hundreds of milliseconds before the first sidebar paint.
 #[tauri::command]
 pub fn list_dir(path: String, options: Option<ListOptions>) -> Result<Vec<DirEntry>, AppError> {
     let dir = PathBuf::from(&path);
@@ -53,26 +127,39 @@ pub fn list_dir(path: String, options: Option<ListOptions>) -> Result<Vec<DirEnt
         ));
     }
 
+    let matchers = if options.show_ignored {
+        Vec::new()
+    } else {
+        ignore_matchers(&dir)
+    };
+
+    let read = fs::read_dir(&dir).map_err(|e| AppError::io("读取文件夹", &dir, e))?;
     let mut entries = Vec::new();
-    for item in walk_builder(&dir, options, Some(1)).build().flatten() {
-        if item.depth() == 0 {
+    for item in read.flatten() {
+        let name = item.file_name().to_string_lossy().into_owned();
+        // `.git` is always skipped (even when hidden files are shown).
+        if name == ".git" {
             continue;
         }
-        let Some(file_type) = item.file_type() else {
+        let is_dir = item
+            .file_type()
+            .map(|t| t.is_dir())
+            .unwrap_or_else(|_| item.path().is_dir());
+        if !options.show_hidden && (name.starts_with('.') || has_hidden_attribute(&item)) {
             continue;
-        };
+        }
+        let entry_path = item.path();
+        if !options.show_ignored && is_ignored(&entry_path, is_dir, &matchers) {
+            continue;
+        }
         entries.push(DirEntry {
-            name: item.file_name().to_string_lossy().into_owned(),
-            path: item.path().to_string_lossy().into_owned(),
-            is_dir: file_type.is_dir(),
+            name,
+            path: entry_path.to_string_lossy().into_owned(),
+            is_dir,
         });
     }
 
-    entries.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
+    entries.sort_by_cached_key(|e| (!e.is_dir, e.name.to_lowercase()));
     Ok(entries)
 }
 

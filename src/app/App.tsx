@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import { CommandPalette } from "../components/CommandPalette";
+import { ConflictBanner } from "../components/ConflictBanner";
 import { Editor } from "../components/editor/Editor";
 import { TabBar } from "../components/editor/TabBar";
 import { Sidebar } from "../components/explorer/Sidebar";
@@ -12,12 +13,15 @@ import { GitSidebar } from "../components/git/GitSidebar";
 import { ReviewView } from "../components/git/ReviewView";
 import { GotoLine } from "../components/GotoLine";
 import { PendingCloseDialog } from "../components/PendingCloseDialog";
+import { PerfPanel } from "../components/PerfPanel";
 import { QuickOpen } from "../components/QuickOpen";
 import { SearchPanel } from "../components/SearchPanel";
 import { SettingsPanel } from "../components/SettingsPanel";
+import { ShortcutsPanel } from "../components/ShortcutsPanel";
 import { StatusBar } from "../components/StatusBar";
 import { TitleBar, WindowResizeHandles } from "../components/TitleBar";
 import type { PaneId } from "../lib/editorStates";
+import { perfMark } from "../lib/perf";
 import { applyDocumentTheme, useResolvedDark } from "../lib/theme";
 import { repoForPath, useGit } from "../stores/git";
 import { useSearch, type ContentSearchPayload } from "../stores/search";
@@ -47,6 +51,7 @@ function EditorPane({ paneId }: { paneId: PaneId }) {
       }}
     >
       <TabBar paneId={paneId} />
+      <ConflictBanner paneId={paneId} />
       <div className="relative min-h-0 flex-1">
         <Editor paneId={paneId} />
         {showSplitHint && !showWelcome && (
@@ -86,6 +91,8 @@ export default function App() {
   const commandPaletteOpen = useWorkspace((s) => s.commandPaletteOpen);
   const settingsOpen = useWorkspace((s) => s.settingsOpen);
   const gotoOpen = useWorkspace((s) => s.gotoOpen);
+  const shortcutsOpen = useWorkspace((s) => s.shortcutsOpen);
+  const perfOpen = useWorkspace((s) => s.perfOpen);
   const sidebarVisible = useWorkspace((s) => s.sidebarVisible);
   const splitOpen = useWorkspace((s) => s.splitOpen);
   const sidebarMode = useGit((s) => s.sidebarMode);
@@ -102,7 +109,10 @@ export default function App() {
 
   // Restore settings + last session once on startup.
   useEffect(() => {
+    perfMark("ui-mounted");
+    const raf = requestAnimationFrame(() => perfMark("first-frame"));
     void useWorkspace.getState().init();
+    return () => cancelAnimationFrame(raf);
   }, []);
 
   // Apply the resolved theme to the document chrome.
@@ -164,10 +174,29 @@ export default function App() {
 
   // Global shortcuts.
   useEffect(() => {
+    const cycleTab = (dir: 1 | -1) => {
+      const store = useWorkspace.getState();
+      const paneTabs = store.tabs.filter((t) => t.pane === store.activePane);
+      if (paneTabs.length === 0) return;
+      const idx = paneTabs.findIndex((t) => t.id === store.activeTabId);
+      const next = paneTabs[(idx + dir + paneTabs.length) % paneTabs.length];
+      store.setActiveTab(next.id);
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
+      const store = useWorkspace.getState();
+      if (e.key === "F1") {
+        e.preventDefault();
+        store.setShortcutsOpen(!store.shortcutsOpen);
+        return;
+      }
+      if (e.key === "F2") {
+        e.preventDefault();
+        store.setPerfOpen(!store.perfOpen);
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
-      const store = useWorkspace.getState();
       if (e.shiftKey) {
         if (key === "p") {
           e.preventDefault();
@@ -179,6 +208,24 @@ export default function App() {
           if (!store.sidebarVisible) store.toggleSidebar();
           useGit.getState().setSidebarMode("search");
           useSearch.getState().requestFocus();
+        } else if (key === "e") {
+          e.preventDefault();
+          if (!store.sidebarVisible) store.toggleSidebar();
+          useGit.getState().setSidebarMode("explorer");
+        } else if (key === "g") {
+          e.preventDefault();
+          if (!store.sidebarVisible) store.toggleSidebar();
+          useGit.getState().setSidebarMode("git");
+          useGit.getState().setGitView("changes");
+        } else if (key === "s") {
+          e.preventDefault();
+          void store.saveAll();
+        } else if (key === "tab") {
+          e.preventDefault();
+          cycleTab(-1);
+        } else if (e.code === "Comma" || key === "," || key === "<") {
+          e.preventDefault();
+          if (store.settingsPath) void store.openFile(store.settingsPath);
         }
         return;
       }
@@ -215,6 +262,22 @@ export default function App() {
         case "b":
           e.preventDefault();
           store.toggleSidebar();
+          break;
+        case "w":
+          e.preventDefault();
+          if (store.activeTabId) store.requestCloseTab(store.activeTabId);
+          break;
+        case "tab":
+          e.preventDefault();
+          cycleTab(1);
+          break;
+        case "`":
+          e.preventDefault();
+          void store.openTerminalHere();
+          break;
+        case ",":
+          e.preventDefault();
+          store.setSettingsOpen(true);
           break;
         case "\\":
           e.preventDefault();
@@ -265,6 +328,8 @@ export default function App() {
       <PendingCloseDialog />
       <BranchPanel />
       <CommitDetail />
+      {shortcutsOpen && <ShortcutsPanel onClose={() => useWorkspace.getState().setShortcutsOpen(false)} />}
+      {perfOpen && <PerfPanel onClose={() => useWorkspace.getState().setPerfOpen(false)} />}
       <WindowResizeHandles />
     </div>
   );

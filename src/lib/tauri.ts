@@ -157,6 +157,7 @@ export interface GitRepoStatus {
   unstaged: GitChange[];
   untracked: GitChange[];
   conflicted: GitChange[];
+  operation: string | null;
 }
 
 export interface GitBranch {
@@ -191,7 +192,35 @@ export type GitDiffMode = "staged" | "unstaged" | "untracked" | "conflict" | "co
 
 export const gitFindRepo = (path: string) => invoke<string | null>("git_find_repo", { path });
 
-export const gitStatus = (repo: string) => invoke<GitRepoStatus>("git_status", { repo });
+type RawGitChange = Omit<GitChange, "absPath">;
+
+function joinRepoPath(repo: string, path: string): string {
+  const base = repo.replace(/[\\/]+$/, "");
+  const sep = base.includes("\\") ? "\\" : "/";
+  return `${base}${sep}${sep === "\\" ? path.replace(/\//g, "\\") : path}`;
+}
+
+function withAbsPaths(changes: RawGitChange[], repo: string): GitChange[] {
+  return changes.map((c) => ({ ...c, absPath: joinRepoPath(repo, c.path) }));
+}
+
+export const gitStatus = async (repo: string): Promise<GitRepoStatus> => {
+  const s = await invoke<
+    Omit<GitRepoStatus, "staged" | "unstaged" | "untracked" | "conflicted"> & {
+      staged: RawGitChange[];
+      unstaged: RawGitChange[];
+      untracked: RawGitChange[];
+      conflicted: RawGitChange[];
+    }
+  >("git_status", { repo });
+  return {
+    ...s,
+    staged: withAbsPaths(s.staged, repo),
+    unstaged: withAbsPaths(s.unstaged, repo),
+    untracked: withAbsPaths(s.untracked, repo),
+    conflicted: withAbsPaths(s.conflicted, repo),
+  };
+};
 
 export const gitBranches = (repo: string) => invoke<GitBranch[]>("git_branches", { repo });
 
@@ -212,6 +241,11 @@ export const gitStage = (repo: string, paths: string[]) => invoke<void>("git_sta
 export const gitApplyPatch = (repo: string, patch: string, cached: boolean, reverse: boolean) =>
   invoke<void>("git_apply_patch", { repo, patch, cached, reverse });
 
+export const gitAbortOperation = (repo: string) =>
+  invoke<string>("git_abort_operation", { repo });
+
+export const openTerminal = (path: string) => invoke<void>("open_terminal", { path });
+
 export const gitUnstage = (repo: string, paths: string[]) =>
   invoke<void>("git_unstage", { repo, paths });
 
@@ -224,8 +258,10 @@ export const gitIgnorePath = (repo: string, relPath: string) =>
 export const gitCommit = (repo: string, message: string, amend: boolean) =>
   invoke<string>("git_commit", { repo, message, amend });
 
-export const gitCommitFiles = (repo: string, hash: string) =>
-  invoke<GitChange[]>("git_commit_files", { repo, hash });
+export const gitCommitFiles = async (repo: string, hash: string) => {
+  const files = await invoke<RawGitChange[]>("git_commit_files", { repo, hash });
+  return withAbsPaths(files, repo);
+};
 
 export const gitLog = (repo: string, limit = 60) => invoke<GitCommit[]>("git_log", { repo, limit });
 

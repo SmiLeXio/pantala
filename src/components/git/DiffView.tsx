@@ -253,6 +253,7 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [pendingHunk, setPendingHunk] = useState<number | null>(null);
+  const [retrySeq, setRetrySeq] = useState(0);
   const lastKeyRef = useRef<string | null>(null);
 
   const close = () => {
@@ -313,7 +314,7 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
     return () => {
       cancelled = true;
     };
-  }, [target, diffVersion]);
+  }, [target, diffVersion, retrySeq]);
 
   useEffect(() => {
     if (!target || embedded) return;
@@ -503,7 +504,23 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
         }
       >
         {loading && <div className="p-4 text-[13px] text-muted">正在加载差异…</div>}
-        {error && <div className="p-4 text-[13px] text-red-400">{error}</div>}
+        {error && (
+          <div className="flex flex-col items-start gap-2 p-4 text-[13px] text-red-400">
+            <span>{error}</span>
+            <button
+              type="button"
+              aria-label="重试加载差异"
+              onClick={() => {
+                setError(null);
+                setLoading(true);
+                setRetrySeq((n) => n + 1);
+              }}
+              className="rounded border border-line px-2.5 py-1 text-xs text-muted hover:bg-panel hover:text-ink"
+            >
+              重试
+            </button>
+          </div>
+        )}
         {!loading && !error && loaded && (
           <>
             {loaded.parsed.binary ? (

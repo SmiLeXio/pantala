@@ -11,6 +11,7 @@ import {
   type PaneId,
 } from "../lib/editorStates";
 import { loadSession, saveSession } from "../lib/session";
+import { isPerfRequested, perfMark, perfStat } from "../lib/perf";
 import {
   DEFAULT_SETTINGS,
   loadLegacySettings,
@@ -24,6 +25,7 @@ import {
   deletePath,
   formatError,
   listDir,
+  openTerminal as openExternalTerminal,
   pickFolders,
   readFile,
   renamePath,
@@ -51,6 +53,8 @@ export interface Tab {
   content: string;
   savedContent: string;
   dirty: boolean;
+  /** Large-document edits defer full-text sync; the editor state is authoritative until synced. */
+  deferredContent?: boolean;
   /** Disk changed externally while the tab has unsaved edits. */
   diskChanged: boolean;
   /** File no longer exists on disk. */
@@ -109,6 +113,8 @@ interface WorkspaceState {
   gotoOpen: boolean;
   pendingCloseTabId: string | null;
   findRequest: FindRequest | null;
+  shortcutsOpen: boolean;
+  perfOpen: boolean;
 
   init: () => Promise<void>;
   loadSettingsFromDisk: () => Promise<void>;
@@ -118,6 +124,10 @@ interface WorkspaceState {
   setCommandPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setGotoOpen: (open: boolean) => void;
+  setShortcutsOpen: (open: boolean) => void;
+  setPerfOpen: (open: boolean) => void;
+  saveAll: () => Promise<void>;
+  openTerminalHere: () => Promise<void>;
   toggleSidebar: () => void;
   openFind: (pane: PaneId, replace: boolean) => void;
   addRootDialog: () => Promise<void>;
@@ -134,6 +144,8 @@ interface WorkspaceState {
   reorderTab: (tabId: string, targetPane: PaneId, targetTabId: string | null, after: boolean) => void;
   moveTabToPane: (tabId: string, targetPane: PaneId) => void;
   updateContent: (id: string, content: string) => void;
+  /** Flag a tab dirty without copying the whole buffer (used for large documents). */
+  markDirty: (id: string) => void;
   closeTab: (id: string) => void;
   requestCloseTab: (id: string) => void;
   confirmCloseTab: () => void;
@@ -339,15 +351,21 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     gotoOpen: false,
     pendingCloseTabId: null,
     findRequest: null,
+    shortcutsOpen: false,
+    perfOpen: isPerfRequested(),
 
     // -----------------------------------------------------------------------
     // Startup & settings
     // -----------------------------------------------------------------------
 
     async init() {
+      perfMark("init-start");
       await get().loadSettingsFromDisk();
+      perfMark("settings-loaded");
       await get().restoreSession();
+      perfMark("session-restored");
       await useGit.getState().discover(get().roots.map((r) => r.path));
+      perfMark("init-done");
     },
 
     async loadSettingsFromDisk() {
@@ -433,6 +451,47 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       set({ gotoOpen: open });
     },
 
+    setShortcutsOpen(open) {
+      set({ shortcutsOpen: open });
+    },
+
+    setPerfOpen(open) {
+      set({ perfOpen: open });
+    },
+
+    async saveAll() {
+      const dirty = get().tabs.filter((t) => t.dirty && !t.missing);
+      if (dirty.length === 0) {
+        get().setStatus({ kind: "info", text: "没有需要保存的文件" });
+        return;
+      }
+      let saved = 0;
+      for (const tab of dirty) {
+        await get().saveTab(tab.id, true);
+        const after = get().tabs.find((t) => t.id === tab.id);
+        if (after && !after.dirty) saved += 1;
+      }
+      const remaining = get().tabs.filter((t) => t.dirty && !t.missing).length;
+      if (saved > 0 && remaining === 0) {
+        get().setStatus({ kind: "info", text: `已保存 ${saved} 个文件` });
+      }
+    },
+
+    async openTerminalHere() {
+      const state = get();
+      const tab = state.tabs.find((t) => t.id === state.activeTabId);
+      const target = tab?.path ?? state.roots[0]?.path;
+      if (!target) {
+        state.setStatus({ kind: "error", text: "没有可打开终端的工作区目录" });
+        return;
+      }
+      try {
+        await openExternalTerminal(target);
+      } catch (err) {
+        get().setStatus({ kind: "error", text: formatError(err) });
+      }
+    },
+
     toggleSidebar() {
       set((s) => ({ sidebarVisible: !s.sidebarVisible }));
     },
@@ -485,12 +544,15 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       if (state.children[dir] !== undefined || state.loadingDirs[dir]) return;
       set((s) => ({ loadingDirs: { ...s.loadingDirs, [dir]: true } }));
       try {
+        const startedAt = performance.now();
         const entries = await listDir(dir, get().settings);
+        perfStat("list-dir", performance.now() - startedAt);
         set((s) => ({
           children: { ...s.children, [dir]: entries },
           loadingDirs: { ...s.loadingDirs, [dir]: false },
         }));
         const isRoot = get().roots.some((r) => normPath(r.path) === normPath(dir));
+        if (isRoot) requestAnimationFrame(() => perfMark("root-painted"));
         if (get().expanded[dir] && !isRoot) {
           void watchDir(dir).catch(() => {});
         }
@@ -506,7 +568,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
     refreshDir: async (dir, silent = true) => {
       try {
+        const startedAt = performance.now();
         const entries = await listDir(dir, get().settings);
+        perfStat("list-dir", performance.now() - startedAt);
         set((s) => ({
           children: { ...s.children, [dir]: entries },
           loadingDirs: { ...s.loadingDirs, [dir]: false },
@@ -689,30 +753,38 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       const savedSplit = session.splitOpen === true;
       const tabs: Tab[] = [];
       const pathToTab: { path: string; pane: PaneId; id: string }[] = [];
-      for (const saved of session.tabs) {
-        try {
-          const file = await readFile(saved.path);
-          const id = newTabId();
-          if (saved.cursor) cursors.set(id, cloneCursor(saved.cursor));
-          if (typeof saved.scrollTop === "number") scrollTops.set(id, saved.scrollTop);
-          const pane: PaneId = savedSplit && saved.pane === "side" ? "side" : "main";
-          tabs.push({
-            id,
-            path: saved.path,
-            name: baseName(saved.path),
-            content: file.content,
-            savedContent: file.content,
-            dirty: false,
-            diskChanged: false,
-            missing: false,
-            encoding: file.encoding,
-            eol: file.eol,
-            pane,
-          });
-          pathToTab.push({ path: saved.path, pane, id });
-        } catch {
-          // File was deleted or moved since last session; skip it.
-        }
+      // Read restored files concurrently so 20-tab sessions do not serialize IPC round-trips.
+      const loadedTabs = await Promise.all(
+        session.tabs.map(async (saved) => {
+          try {
+            return { saved, file: await readFile(saved.path) };
+          } catch {
+            // File was deleted or moved since last session; skip it.
+            return null;
+          }
+        }),
+      );
+      for (const loaded of loadedTabs) {
+        if (!loaded) continue;
+        const { saved, file } = loaded;
+        const id = newTabId();
+        if (saved.cursor) cursors.set(id, cloneCursor(saved.cursor));
+        if (typeof saved.scrollTop === "number") scrollTops.set(id, saved.scrollTop);
+        const pane: PaneId = savedSplit && saved.pane === "side" ? "side" : "main";
+        tabs.push({
+          id,
+          path: saved.path,
+          name: baseName(saved.path),
+          content: file.content,
+          savedContent: file.content,
+          dirty: false,
+          diskChanged: false,
+          missing: false,
+          encoding: file.encoding,
+          eol: file.eol,
+          pane,
+        });
+        pathToTab.push({ path: saved.path, pane, id });
       }
       const findSaved = (pane: PaneId, path: string | null | undefined): string | null => {
         if (!path) return null;
@@ -742,6 +814,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     // -----------------------------------------------------------------------
 
     openFile: async (path, targetPane) => {
+      const startedAt = performance.now();
       const existing = get().tabs.find((t) => normPath(t.path) === normPath(path));
       if (existing) {
         focusTab(existing.id);
@@ -792,6 +865,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         else if (createdId) {
           get().persist();
           void useGit.getState().refreshForPath(path);
+          perfStat("file-open", performance.now() - startedAt);
         }
       } catch (err) {
         get().setStatus({ kind: "error", text: formatError(err) });
@@ -879,7 +953,21 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     updateContent(id, content) {
       set((s) => ({
         tabs: s.tabs.map((t) =>
-          t.id === id ? { ...t, content, dirty: content !== t.savedContent } : t,
+          t.id === id
+            ? { ...t, content, dirty: content !== t.savedContent, deferredContent: false }
+            : t,
+        ),
+      }));
+      if (get().settings.autoSave) scheduleAutoSave(id);
+      get().persistSoon();
+    },
+
+    markDirty(id) {
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.id === id && (!t.dirty || !t.deferredContent)
+            ? { ...t, dirty: true, deferredContent: true }
+            : t,
         ),
       }));
       if (get().settings.autoSave) scheduleAutoSave(id);
@@ -948,7 +1036,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       const tab = get().tabs.find((t) => t.id === id);
       if (!tab || tab.missing) return;
       clearAutoSaveTimer(id);
-      const original = tab.content;
+      // Large buffers defer full-text store sync while typing, so pull the
+      // latest text from the editor state rather than trusting tab.content.
+      const liveBeforeSave = tab.deferredContent ? editorStates.get(id)?.doc.toString() : undefined;
+      const original = liveBeforeSave ?? tab.content;
       let content = original;
       if (get().settings.trimTrailingWhitespace) {
         content = trimTrailingWhitespaceInState(id) ?? trimTrailingWhitespaceText(original);
@@ -962,12 +1053,26 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           tabs: s.tabs.map((t) => {
             if (t.id !== id) return t;
             // Keep edits typed while the write was in flight.
-            const nextContent = t.content === original ? snapshot : t.content;
+            let nextContent: string;
+            if (t.deferredContent) {
+              const liveNow = editorStates.get(id)?.doc.toString();
+              nextContent =
+                liveNow !== undefined
+                  ? liveNow === original || liveNow === snapshot
+                    ? snapshot
+                    : liveNow
+                  : t.content === original
+                    ? snapshot
+                    : t.content;
+            } else {
+              nextContent = t.content === original ? snapshot : t.content;
+            }
             return {
               ...t,
               content: nextContent,
               savedContent: snapshot,
               dirty: nextContent !== snapshot,
+              deferredContent: false,
               diskChanged: false,
               missing: false,
             };

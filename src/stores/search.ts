@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import type { ListOptions } from "../lib/settings";
+import { perfDuration } from "../lib/perf";
 import {
   cancelSearch,
   formatError,
@@ -47,6 +48,8 @@ interface SearchState {
 }
 
 let nextSearchId = 1;
+let searchStartedAt = 0;
+let searchFirstResultId: number | null = null;
 
 function mergeFiles(existing: ContentSearchFile[], incoming: ContentSearchFile[]): ContentSearchFile[] {
   if (incoming.length === 0) return existing;
@@ -114,6 +117,8 @@ export const useSearch = create<SearchState>((set, get) => ({
       void cancelSearch(state.activeId).catch(() => {});
     }
     const id = nextSearchId++;
+    searchStartedAt = performance.now();
+    searchFirstResultId = id;
     set({
       files: [],
       totalMatches: 0,
@@ -157,6 +162,13 @@ export const useSearch = create<SearchState>((set, get) => ({
   handleEvent(payload) {
     const state = get();
     if (payload.id !== state.activeId) return;
+    if (payload.files.length > 0 && searchFirstResultId === payload.id) {
+      searchFirstResultId = null;
+      perfDuration("search-first-result", performance.now() - searchStartedAt);
+    }
+    if (payload.done) {
+      perfDuration("search-total", performance.now() - searchStartedAt);
+    }
     set({
       files: mergeFiles(state.files, payload.files),
       totalMatches: payload.matches,

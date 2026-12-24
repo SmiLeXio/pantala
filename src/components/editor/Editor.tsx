@@ -232,6 +232,23 @@ function selectNextOccurrence(view: EditorView): boolean {
   return true;
 }
 
+// Copying the entire buffer into the Zustand store on every keystroke is
+// noticeable for megabyte files. Flag dirty immediately and sync the text
+// after a short pause; saveTab always reads the live editor state.
+const LARGE_DOC_THRESHOLD = 256 * 1024;
+const largeSyncTimers = new Map<string, number>();
+
+function scheduleLargeContentSync(tabId: string) {
+  const prev = largeSyncTimers.get(tabId);
+  if (prev !== undefined) window.clearTimeout(prev);
+  const timer = window.setTimeout(() => {
+    largeSyncTimers.delete(tabId);
+    const state = editorStates.get(tabId);
+    if (state) useWorkspace.getState().updateContent(tabId, state.doc.toString());
+  }, 350);
+  largeSyncTimers.set(tabId, timer);
+}
+
 function handleUpdate(update: ViewUpdate) {
   const view = update.view;
   const tabId = getViewTab(view);
@@ -248,7 +265,12 @@ function handleUpdate(update: ViewUpdate) {
     store.setCursorPos(line.number, sel.head - line.from + 1);
   }
   if (update.docChanged) {
-    store.updateContent(tabId, state.doc.toString());
+    if (state.doc.length > LARGE_DOC_THRESHOLD) {
+      store.markDirty(tabId);
+      scheduleLargeContentSync(tabId);
+    } else {
+      store.updateContent(tabId, state.doc.toString());
+    }
   }
   notifyTabChange(tabId);
 }

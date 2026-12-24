@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import {
   formatError,
+  gitAbortOperation,
   gitApplyPatch,
   gitBranches,
   gitCheckout,
@@ -28,6 +29,7 @@ import {
   type GitDiffMode,
   type GitRepoStatus,
 } from "../lib/tauri";
+import { perfStat } from "../lib/perf";
 
 export type SidebarMode = "explorer" | "git" | "search";
 export type GitView = "changes" | "history";
@@ -109,6 +111,7 @@ interface GitState {
   fetch: (repo: string) => Promise<boolean>;
   pull: (repo: string) => Promise<boolean>;
   push: (repo: string) => Promise<boolean>;
+  abortOperation: (repo: string) => Promise<boolean>;
   clearNotice: () => void;
 }
 
@@ -170,7 +173,9 @@ export const useGit = create<GitState>((set, get) => {
 
   const refreshRepo = async (repo: string) => {
     try {
+      const startedAt = performance.now();
       const status = await gitStatus(repo);
+      perfStat("git-status", performance.now() - startedAt);
       set((s) => ({
         repos: { ...s.repos, [repo]: status },
         activeRepo: s.activeRepo ?? repo,
@@ -477,6 +482,15 @@ export const useGit = create<GitState>((set, get) => {
       return op("推送中", async () => {
         const msg = await gitPush(repo);
         await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().refreshLog(repo)]);
+        return msg;
+      });
+    },
+
+    async abortOperation(repo) {
+      return op("放弃操作", async () => {
+        const msg = await gitAbortOperation(repo);
+        await Promise.all([refreshRepo(repo), get().refreshLog(repo), get().loadBranches(repo)]);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
         return msg;
       });
     },

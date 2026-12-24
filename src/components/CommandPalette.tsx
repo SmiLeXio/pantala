@@ -96,9 +96,18 @@ export function CommandPalette() {
         },
       },
       {
+        id: "save-all",
+        title: "保存所有文件",
+        shortcut: "Ctrl+Shift+S",
+        run: () => {
+          close();
+          void s().saveAll();
+        },
+      },
+      {
         id: "close-tab",
         title: "关闭当前标签页",
-        shortcut: "中键",
+        shortcut: "Ctrl+W",
         run: () => {
           close();
           const st = s();
@@ -121,6 +130,15 @@ export function CommandPalette() {
         run: () => {
           close();
           s().toggleSidebar();
+        },
+      },
+      {
+        id: "terminal",
+        title: "终端: 在外部终端打开当前目录",
+        shortcut: "Ctrl+`",
+        run: () => {
+          close();
+          void s().openTerminalHere();
         },
       },
       {
@@ -291,6 +309,7 @@ export function CommandPalette() {
       {
         id: "settings",
         title: "打开设置",
+        shortcut: "Ctrl+,",
         run: () => {
           close();
           s().setSettingsOpen(true);
@@ -299,10 +318,30 @@ export function CommandPalette() {
       {
         id: "settings-file",
         title: "打开设置文件 (settings.json)",
+        shortcut: "Ctrl+Shift+,",
         run: () => {
           close();
           const st = s();
           if (st.settingsPath) void st.openFile(st.settingsPath);
+        },
+      },
+      {
+        id: "shortcuts",
+        title: "帮助: 键盘快捷键",
+        shortcut: "F1",
+        run: () => {
+          close();
+          s().setShortcutsOpen(true);
+        },
+      },
+      {
+        id: "perf",
+        title: "开发: 切换性能面板 (?perf)",
+        shortcut: "F2",
+        run: () => {
+          close();
+          const st = s();
+          st.setPerfOpen(!st.perfOpen);
         },
       },
     ];

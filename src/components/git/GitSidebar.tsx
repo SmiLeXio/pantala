@@ -26,6 +26,12 @@ function displayStatus(status: string): string {
   return STATUS_TEXT[status] ?? status.toUpperCase();
 }
 
+const OP_LABEL: Record<string, string> = {
+  merge: "合并",
+  rebase: "变基",
+  "cherry-pick": "拣选",
+};
+
 function shortRepoName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
@@ -194,6 +200,33 @@ function GitChangeRow({
             </svg>
           </button>
         )}
+        {groupKey === "conflicted" && (
+          <>
+            <button
+              type="button"
+              aria-label={`编辑冲突文件 ${item.path}`}
+              title="在编辑器中打开冲突文件"
+              onClick={() => void useWorkspace.getState().openFile(item.absPath)}
+              className="flex h-5 w-5 items-center justify-center rounded text-red-400 hover:bg-panel-2 disabled:opacity-40"
+            >
+              <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M11.3 2.3l2.4 2.4L5.2 13.2l-3.1.7.7-3.1z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              aria-label={`标记已解决 ${item.path}`}
+              title="标记为已解决（暂存）"
+              disabled={!!busy}
+              onClick={() => void stage(repo, [item.path])}
+              className="flex h-5 w-5 items-center justify-center rounded text-emerald-400 hover:bg-panel-2 disabled:opacity-40"
+            >
+              <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
+                <path d="M3 8.4l3.1 3.1L13 4.6" />
+              </svg>
+            </button>
+          </>
+        )}
         {canDiscard && (
           <button
             type="button"
@@ -252,6 +285,7 @@ export function GitSidebar() {
   const fetchRepo = useGit((s) => s.fetch);
   const pullRepo = useGit((s) => s.pull);
   const pushRepo = useGit((s) => s.push);
+  const abortOperation = useGit((s) => s.abortOperation);
 
   const roots = useWorkspace((s) => s.roots);
   const activeTabPath = useWorkspace((s) => s.tabs.find((t) => t.id === s.activeTabId)?.path ?? null);
@@ -259,6 +293,7 @@ export function GitSidebar() {
   const [message, setMessage] = useState("");
   const [amend, setAmend] = useState(false);
   const [pendingDiscard, setPendingDiscard] = useState<{ repo: string; paths: string[] } | null>(null);
+  const [pendingAbort, setPendingAbort] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
   const repo = useMemo(() => {
@@ -278,6 +313,7 @@ export function GitSidebar() {
     setMessage("");
     setAmend(false);
     setLocalError(null);
+    setPendingAbort(null);
   }, [repo]);
 
   const status: GitRepoStatus | null = repo ? (repos[repo] ?? null) : null;
@@ -341,6 +377,16 @@ export function GitSidebar() {
     setPendingDiscard(null);
     await discard(targetRepo, paths);
   };
+
+  const confirmAbort = async () => {
+    if (!pendingAbort) return;
+    const targetRepo = pendingAbort;
+    setPendingAbort(null);
+    await abortOperation(targetRepo);
+  };
+
+  const opLabel = status?.operation ? (OP_LABEL[status.operation] ?? "操作") : "合并";
+  const firstConflict = status?.conflicted[0] ?? null;
 
   return (
     <aside className="relative flex w-72 shrink-0 flex-col border-r border-line bg-panel">
@@ -601,6 +647,50 @@ export function GitSidebar() {
                 </button>
               </div>
 
+              {(status.conflicted.length > 0 || status.operation) && (
+                <div
+                  data-testid="conflict-guide"
+                  className="mx-2 mt-2 shrink-0 rounded border border-red-500/40 bg-red-500/10 px-2 py-1.5 text-[11px]"
+                >
+                  <div className="flex items-center gap-1 font-medium text-red-300">
+                    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5">
+                      <path d="M8 2.2l6 10.8H2z" />
+                      <path d="M8 6.2v3.2M8 11.5v.1" />
+                    </svg>
+                    {status.conflicted.length > 0
+                      ? `检测到 ${status.conflicted.length} 个冲突文件`
+                      : `正在进行${opLabel}`}
+                  </div>
+                  <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[10px] leading-relaxed text-muted">
+                    <li>打开冲突文件，编辑并保留需要的内容</li>
+                    <li>删除 &lt;&lt;&lt;&lt;&lt;&lt;&lt; / ======= / &gt;&gt;&gt;&gt;&gt;&gt;&gt; 标记</li>
+                    <li>点击「标记已解决」或暂存该文件</li>
+                  </ol>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {firstConflict && (
+                      <button
+                        type="button"
+                        aria-label="打开冲突文件"
+                        onClick={() => void useWorkspace.getState().openFile(firstConflict.absPath)}
+                        className="rounded border border-red-500/35 px-2 py-0.5 text-[10px] text-red-200 hover:bg-red-500/15"
+                      >
+                        打开冲突文件
+                      </button>
+                    )}
+                    {status.operation && (
+                      <button
+                        type="button"
+                        aria-label={`放弃${opLabel}`}
+                        onClick={() => setPendingAbort(repo)}
+                        className="rounded border border-line px-2 py-0.5 text-[10px] text-muted hover:bg-panel hover:text-ink"
+                      >
+                        放弃{opLabel}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="min-h-0 flex-1 overflow-y-auto pb-2">
                 {totalChanges === 0 ? (
                   <p className="px-3 py-6 text-center text-xs text-muted">没有更改，工作区干净。</p>
@@ -710,6 +800,40 @@ export function GitSidebar() {
             </div>
           )}
         </>
+      )}
+
+      {pendingAbort && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50"
+          onMouseDown={() => setPendingAbort(null)}
+        >
+          <div
+            className="w-80 rounded-lg border border-line bg-panel-2 p-4 shadow-xl"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <p className="text-sm font-medium text-ink">放弃{opLabel}</p>
+            <p className="mt-2 text-xs leading-relaxed text-muted">
+              确定放弃当前{opLabel}吗？工作区会恢复到{opLabel}前的状态，冲突文件中的手动修改将丢失。此操作无法恢复。
+            </p>
+            <div className="mt-4 flex justify-end gap-2 text-[12px]">
+              <button
+                type="button"
+                onClick={() => setPendingAbort(null)}
+                className="rounded border border-line px-3 py-1 text-muted hover:bg-panel hover:text-ink"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                aria-label={`确认放弃${opLabel}`}
+                onClick={() => void confirmAbort()}
+                className="rounded bg-red-500 px-3 py-1 font-medium text-white hover:bg-red-400"
+              >
+                放弃{opLabel}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {pendingDiscard && (

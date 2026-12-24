@@ -1,13 +1,14 @@
-//! Git integration backed by the system `git` CLI.
-//!
-//! Covers repository discovery, status, branches, staging, diff, commit, log and
-//! remote operations. Every command is asynchronous from the frontend's point of
-//! view and returns plain, serializable data.
+//! Git integration: read-only status comes from libgit2 (`git2`), while
+//! diff/branch/staging/commit/remote operations use the system `git` CLI so
+//! credential helpers, hooks and worktrees behave exactly like git itself.
+//! Every command is asynchronous from the frontend's point of view and returns
+//! plain, serializable data.
 
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use git2::{ErrorCode, Repository, Status, StatusOptions};
 use serde::Serialize;
 
 use super::error::AppError;
@@ -16,9 +17,9 @@ use super::error::AppError;
 #[serde(rename_all = "camelCase")]
 pub struct GitChange {
     /// Path relative to the repository top-level, using forward slashes (git style).
+    /// The frontend derives the absolute path from `root + path`, which roughly
+    /// halves the IPC payload for repositories with thousands of changes.
     pub path: String,
-    /// Absolute native path to the file on disk.
-    pub abs_path: String,
     pub status: String,
 }
 
@@ -35,6 +36,8 @@ pub struct GitRepoStatus {
     pub unstaged: Vec<GitChange>,
     pub untracked: Vec<GitChange>,
     pub conflicted: Vec<GitChange>,
+    /// In-progress operation that may need resolving/aborting (`merge`, `rebase`, ...).
+    pub operation: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -218,12 +221,25 @@ fn combined_output(out: &GitOutput) -> String {
     parts.join("\n")
 }
 
+fn detect_operation(repo: &str) -> Option<String> {
+    let git_dir = Path::new(repo).join(".git");
+    if git_dir.join("MERGE_HEAD").exists() {
+        Some("merge".to_string())
+    } else if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
+        Some("rebase".to_string())
+    } else if git_dir.join("CHERRY_PICK_HEAD").exists() {
+        Some("cherry-pick".to_string())
+    } else {
+        None
+    }
+}
+
 fn join_rel(repo: &str, rel: &str) -> String {
     let p = Path::new(repo).join(rel);
     p.to_string_lossy().into_owned()
 }
 
-fn parse_status_entries(repo: &str, text: &str) -> (Vec<GitChange>, Vec<GitChange>, Vec<GitChange>, Vec<GitChange>) {
+fn parse_status_entries(_repo: &str, text: &str) -> (Vec<GitChange>, Vec<GitChange>, Vec<GitChange>, Vec<GitChange>) {
     let mut staged = Vec::new();
     let mut unstaged = Vec::new();
     let mut untracked = Vec::new();
@@ -239,7 +255,6 @@ fn parse_status_entries(repo: &str, text: &str) -> (Vec<GitChange>, Vec<GitChang
         let x = bytes[0] as char;
         let y = bytes[1] as char;
         let path = entry[3..].to_string();
-        let abs_path = join_rel(repo, &path);
         let is_conflict = matches!(
             (x, y),
             ('D', 'D') | ('A', 'U') | ('U', 'D') | ('U', 'A') | ('D', 'U') | ('A', 'A') | ('U', 'U')
@@ -247,7 +262,6 @@ fn parse_status_entries(repo: &str, text: &str) -> (Vec<GitChange>, Vec<GitChang
         if is_conflict {
             conflicted.push(GitChange {
                 path,
-                abs_path,
                 status: "!".to_string(),
             });
             continue;
@@ -255,7 +269,6 @@ fn parse_status_entries(repo: &str, text: &str) -> (Vec<GitChange>, Vec<GitChang
         if x == '?' && y == '?' {
             untracked.push(GitChange {
                 path,
-                abs_path,
                 status: "?".to_string(),
             });
             continue;
@@ -263,14 +276,12 @@ fn parse_status_entries(repo: &str, text: &str) -> (Vec<GitChange>, Vec<GitChang
         if x != ' ' && x != '?' {
             staged.push(GitChange {
                 path: path.clone(),
-                abs_path: abs_path.clone(),
                 status: x.to_string(),
             });
         }
         if y != ' ' && y != '?' {
             unstaged.push(GitChange {
                 path,
-                abs_path,
                 status: y.to_string(),
             });
         }
@@ -334,131 +345,184 @@ fn worktree_dirty(repo: &str) -> Result<bool, AppError> {
 
 #[tauri::command]
 pub async fn git_find_repo(path: String) -> Option<String> {
-    let out = run_raw(&path, &["rev-parse", "--show-toplevel"]).ok()?;
-    if !out.ok {
-        return None;
-    }
-    let root = out.stdout.trim();
-    if root.is_empty() {
-        None
+    // Pure read: discover the worktree in-process instead of spawning git.
+    let repo = Repository::discover(Path::new(&path)).ok()?;
+    let workdir = repo.workdir()?;
+    let text = native_path(&workdir.to_string_lossy());
+    let trimmed = text.trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() {
+        Some(text)
+    } else if trimmed.ends_with(':') {
+        // Drive root (e.g. `C:`): keep the separator.
+        Some(format!("{}\\", trimmed))
     } else {
-        Some(native_path(root))
+        Some(trimmed.to_string())
     }
 }
 
 #[tauri::command]
 pub async fn git_status(repo: String) -> Result<GitRepoStatus, AppError> {
-    let out = git_ok(
-        &repo,
-        &[
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "-z",
-            "--untracked-files=all",
-        ],
-        "读取状态",
-    )?;
-    let mut branch = String::new();
-    let mut oid = String::new();
-    let mut detached = false;
-    let mut upstream: Option<String> = None;
-    let (mut ahead, mut behind) = (0i64, 0i64);
+    // Read side uses libgit2 (in-process, no CLI spawn): status of a large
+    // worktree stays well under the 150 ms budget. Write/network operations
+    // keep using the system git CLI for credential helpers and hooks.
+    let repository = Repository::open(&repo)
+        .map_err(|e| git_error("读取状态", e.message()))?;
+
+    let mut opts = StatusOptions::new();
+    opts.include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(false)
+        .include_unmodified(false)
+        .exclude_submodules(true)
+        .renames_head_to_index(false)
+        .renames_index_to_workdir(false)
+        .no_refresh(true)
+        .update_index(false);
+    let statuses = repository
+        .statuses(Some(&mut opts))
+        .map_err(|e| git_error("读取状态", e.message()))?;
+
     let mut staged = Vec::new();
     let mut unstaged = Vec::new();
     let mut untracked = Vec::new();
     let mut conflicted = Vec::new();
 
-    for token in out.stdout.split('\0') {
-        if token.is_empty() {
-            continue;
-        }
-        if let Some(rest) = token.strip_prefix("# branch.oid ") {
-            oid = rest.trim().to_string();
-        } else if let Some(rest) = token.strip_prefix("# branch.head ") {
-            let head = rest.trim();
-            if head == "(detached)" {
-                detached = true;
-            } else {
-                branch = head.to_string();
-            }
-        } else if let Some(rest) = token.strip_prefix("# branch.upstream ") {
-            let value = rest.trim();
-            if !value.is_empty() {
-                upstream = Some(value.to_string());
-            }
-        } else if let Some(rest) = token.strip_prefix("# branch.ab ") {
-            for part in rest.split_whitespace() {
-                if let Some(v) = part.strip_prefix('+') {
-                    ahead = v.parse().unwrap_or(0);
-                } else if let Some(v) = part.strip_prefix('-') {
-                    behind = v.parse().unwrap_or(0);
-                }
-            }
-        } else if token.starts_with("1 ") {
-            // 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
-            let fields: Vec<&str> = token.splitn(9, ' ').collect();
-            if fields.len() < 9 {
-                continue;
-            }
-            let xy = fields[1].as_bytes();
-            if xy.len() < 2 {
-                continue;
-            }
-            let x = xy[0] as char;
-            let y = xy[1] as char;
-            let path = fields[8].to_string();
-            let abs_path = join_rel(&repo, &path);
-            if x != '.' && x != ' ' {
-                staged.push(GitChange {
-                    path: path.clone(),
-                    abs_path: abs_path.clone(),
-                    status: x.to_string(),
-                });
-            }
-            if y != '.' && y != ' ' {
-                unstaged.push(GitChange {
-                    path,
-                    abs_path,
-                    status: y.to_string(),
-                });
-            }
-        } else if token.starts_with("u ") {
-            // u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
-            let fields: Vec<&str> = token.splitn(11, ' ').collect();
-            if fields.len() < 11 {
-                continue;
-            }
-            let path = fields[10].to_string();
-            let abs_path = join_rel(&repo, &path);
+    for entry in statuses.iter() {
+        let s = entry.status();
+        let path = match entry.path() {
+            Ok(p) => p.to_string(),
+            Err(_) => String::from_utf8_lossy(entry.path_bytes()).into_owned(),
+        };
+        if s.contains(Status::CONFLICTED) {
             conflicted.push(GitChange {
                 path,
-                abs_path,
                 status: "!".to_string(),
             });
-        } else if let Some(path) = token.strip_prefix("? ") {
-            let path = path.to_string();
-            let abs_path = join_rel(&repo, &path);
-            untracked.push(GitChange {
-                path,
-                abs_path,
-                status: "?".to_string(),
+            continue;
+        }
+
+        let index_status = if s.contains(Status::INDEX_NEW) {
+            Some("A")
+        } else if s.contains(Status::INDEX_MODIFIED) {
+            Some("M")
+        } else if s.contains(Status::INDEX_DELETED) {
+            Some("D")
+        } else if s.contains(Status::INDEX_RENAMED) {
+            Some("R")
+        } else if s.contains(Status::INDEX_TYPECHANGE) {
+            Some("T")
+        } else {
+            None
+        };
+        let wt_status = if s.contains(Status::WT_NEW) {
+            Some("?")
+        } else if s.contains(Status::WT_MODIFIED) {
+            Some("M")
+        } else if s.contains(Status::WT_DELETED) {
+            Some("D")
+        } else if s.contains(Status::WT_RENAMED) {
+            Some("R")
+        } else if s.contains(Status::WT_TYPECHANGE) {
+            Some("T")
+        } else if s.contains(Status::WT_UNREADABLE) {
+            Some("M")
+        } else {
+            None
+        };
+
+        if let Some(x) = index_status {
+            staged.push(GitChange {
+                path: path.clone(),
+                status: x.to_string(),
             });
+        }
+        match wt_status {
+            Some("?") if index_status.is_none() => untracked.push(GitChange {
+                path,
+                status: "?".to_string(),
+            }),
+            Some(y) if y != "?" => unstaged.push(GitChange {
+                path,
+                status: y.to_string(),
+            }),
+            _ => {}
         }
     }
 
-    if detached {
-        branch = if oid.len() >= 7 {
-            oid[..7].to_string()
-        } else if oid.is_empty() || oid == "(initial)" {
-            "(无提交)".to_string()
-        } else {
-            oid
-        };
-    } else if branch.is_empty() {
-        branch = "(无提交)".to_string();
+    let branch: String;
+    let mut oid = String::new();
+    let mut detached = false;
+    let mut upstream: Option<String> = None;
+    let (mut ahead, mut behind) = (0i64, 0i64);
+    let mut local_oid = None;
+
+    match repository.head() {
+        Ok(head) => {
+            if let Some(target) = head.target() {
+                local_oid = Some(target);
+                oid = target.to_string();
+            } else if let Ok(commit) = head.peel_to_commit() {
+                local_oid = Some(commit.id());
+                oid = commit.id().to_string();
+            }
+            if head.is_branch() {
+                branch = head.shorthand().unwrap_or("").to_string();
+                if let Ok(up_ref) = repository.branch_upstream_name(head.name().unwrap_or("")) {
+                    if let Ok(up_name) = up_ref.as_str() {
+                        let short = up_name
+                            .strip_prefix("refs/remotes/")
+                            .or_else(|| up_name.strip_prefix("refs/heads/"))
+                            .unwrap_or(up_name);
+                        if !short.is_empty() {
+                            upstream = Some(short.to_string());
+                        }
+                    }
+                }
+                if let (Some(local), Ok(up_ref)) = (
+                    local_oid,
+                    repository.branch_upstream_name(head.name().unwrap_or("")),
+                ) {
+                    if let Some(up_oid) = up_ref
+                        .as_str()
+                        .ok()
+                        .and_then(|n| repository.refname_to_id(n).ok())
+                    {
+                        if let Ok((a, b)) = repository.graph_ahead_behind(local, up_oid) {
+                            ahead = a as i64;
+                            behind = b as i64;
+                        }
+                    }
+                }
+            } else {
+                detached = true;
+                if oid.len() >= 7 {
+                    branch = oid[..7].to_string();
+                } else if oid.is_empty() {
+                    branch = "(无提交)".to_string();
+                } else {
+                    branch = oid.clone();
+                }
+            }
+        }
+        Err(e) if e.code() == ErrorCode::UnbornBranch => {
+            // No commit yet: keep the symbolic branch name (e.g. `main`),
+            // matching `git status --branch`.
+            branch = repository
+                .find_reference("HEAD")
+                .ok()
+                .and_then(|r| {
+                    r.symbolic_target()
+                        .ok()
+                        .flatten()
+                        .map(|t| t.strip_prefix("refs/heads/").unwrap_or(t).to_string())
+                })
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "(无提交)".to_string());
+        }
+        Err(e) => return Err(git_error("读取状态", e.message())),
     }
 
+    let operation = detect_operation(&repo);
     Ok(GitRepoStatus {
         root: repo,
         branch,
@@ -470,7 +534,25 @@ pub async fn git_status(repo: String) -> Result<GitRepoStatus, AppError> {
         unstaged,
         untracked,
         conflicted,
+        operation,
     })
+}
+
+/// Abort the in-progress merge / rebase / cherry-pick so the worktree returns to a clean state.
+#[tauri::command]
+pub async fn git_abort_operation(repo: String) -> Result<String, AppError> {
+    let op = detect_operation(&repo).ok_or_else(|| AppError {
+        code: "git.noop".to_string(),
+        message: "当前没有进行中的合并或变基操作".to_string(),
+        detail: None,
+    })?;
+    let (action, label, msg) = match op.as_str() {
+        "merge" => ("放弃合并", "merge", "已放弃合并"),
+        "rebase" => ("放弃变基", "rebase", "已放弃变基"),
+        _ => ("放弃拣选", "cherry-pick", "已放弃拣选"),
+    };
+    git_ok(&repo, &[label, "--abort"], action)?;
+    Ok(msg.to_string())
 }
 
 #[tauri::command]
@@ -770,10 +852,8 @@ pub async fn git_commit_files(repo: String, hash: String) -> Result<Vec<GitChang
             Some(p) if !p.is_empty() => p.to_string(),
             _ => break,
         };
-        let abs_path = join_rel(&repo, &path);
         files.push(GitChange {
             path,
-            abs_path,
             status: status.chars().next().unwrap_or('M').to_string(),
         });
     }

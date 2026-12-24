@@ -21,7 +21,8 @@
         "theme": "Dark",
         "backgroundColor": "#1a1a1e",
         "decorations": false,
-        "shadow": true
+        "shadow": true,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --in-process-gpu --disable-background-networking --disable-component-update --disable-sync --disable-extensions --disable-default-apps --no-first-run --disable-breakpad"
       }
     ],
     "security": {
@@ -30,13 +31,23 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis", "msi"],
+    "publisher": "Pantala",
+    "copyright": "Copyright © 2026 Pantala",
+    "category": "DeveloperTool",
+    "shortDescription": "超轻量代码编辑器，面向 AI 编码时代的 Git 审阅与小改动",
+    "longDescription": "Pantala 是一个轻量级桌面代码编辑器：多项目工作区、快速打开、流式全局搜索、Git 分支与提交、逐块暂存/丢弃的 AI 改动审阅，以及可编辑的工作区差异视图。",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    }
   }
 }

@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use regex::RegexBuilder;
+use ignore::WalkState;
+use regex::bytes::{Regex as BytesRegex, RegexBuilder};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
@@ -292,13 +293,39 @@ fn is_probably_binary(bytes: &[u8]) -> bool {
     probe.contains(&0)
 }
 
+fn byte_slice_chars(bytes: &[u8]) -> usize {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.chars().count(),
+        Err(_) => String::from_utf8_lossy(bytes).chars().count(),
+    }
+}
+
+/// Reserve up to `want` matches from the global budget, returning how many were granted.
+fn reserve_matches(total: &AtomicUsize, want: usize) -> usize {
+    let mut cur = total.load(Ordering::Relaxed);
+    loop {
+        let allow = want.min(MAX_CONTENT_MATCHES.saturating_sub(cur));
+        if allow == 0 {
+            return 0;
+        }
+        match total.compare_exchange_weak(
+            cur,
+            cur + allow,
+            Ordering::SeqCst,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => return allow,
+            Err(v) => cur = v,
+        }
+    }
+}
+
 fn search_file(
     path: &Path,
     root: &str,
     root_path: &Path,
-    matcher: &regex::Regex,
+    matcher: &BytesRegex,
     cancel: &AtomicBool,
-    remaining: usize,
 ) -> (Option<ContentFileResult>, bool, bool) {
     let meta = match fs::metadata(path) {
         Ok(m) => m,
@@ -314,44 +341,48 @@ fn search_file(
     if is_probably_binary(&bytes) {
         return (None, false, false);
     }
-    let text = String::from_utf8_lossy(&bytes);
     let mut matches: Vec<ContentMatch> = Vec::new();
     let mut cancelled = false;
     let mut limited = false;
-    for (idx, raw_line) in text.lines().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
+    let mut line_no = 0usize;
+    for raw_line in bytes.split(|&b| b == b'\n') {
+        line_no += 1;
+        if line_no & 0x1FF == 0 && cancel.load(Ordering::Relaxed) {
             cancelled = true;
             break;
         }
-        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-        if matches.len() >= MAX_MATCHES_PER_FILE || matches.len() >= remaining {
+        if matches.len() >= MAX_MATCHES_PER_FILE {
             limited = true;
             break;
         }
-        let mut found_on_line = 0usize;
+        let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+        if !matcher.is_match(line) {
+            continue;
+        }
+        let preview: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         for m in matcher.find_iter(line) {
-            let column = line[..m.start()].chars().count() + 1;
-            let length = m.as_str().chars().count().max(1);
+            let column = byte_slice_chars(&line[..m.start()]) + 1;
+            let length = byte_slice_chars(m.as_bytes()).max(1);
+            let text = preview
+                .get_or_init(|| preview_line(&String::from_utf8_lossy(line)))
+                .clone();
             matches.push(ContentMatch {
-                line: idx + 1,
+                line: line_no,
                 column,
                 length,
-                text: preview_line(line),
+                text,
             });
-            found_on_line += 1;
-            if matches.len() >= MAX_MATCHES_PER_FILE
-                || matches.len() >= remaining
-                || found_on_line >= MAX_MATCHES_PER_FILE
-            {
-                if matches.len() >= MAX_MATCHES_PER_FILE || matches.len() >= remaining {
-                    limited = true;
-                }
+            if matches.len() >= MAX_MATCHES_PER_FILE {
+                limited = true;
                 break;
             }
         }
     }
+    if cancel.load(Ordering::Relaxed) {
+        cancelled = true;
+    }
     if cancelled {
-        return (None, false, false);
+        return (None, true, false);
     }
     if matches.is_empty() {
         return (None, false, limited);
@@ -425,80 +456,115 @@ pub fn search_content(
     }
 
     thread::spawn(move || {
-        let mut total_matches = 0usize;
-        let mut cancelled = false;
-        let mut limited = false;
+        let total_matches = Arc::new(AtomicUsize::new(0));
+        let limited = Arc::new(AtomicBool::new(false));
+        let worker_count = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 8);
+
         'roots: for root in &roots {
             let root_path = Path::new(root);
             if !root_path.is_dir() {
                 continue;
             }
+            if cancel.load(Ordering::Relaxed) || total_matches.load(Ordering::Relaxed) >= MAX_CONTENT_MATCHES {
+                break;
+            }
             let walker = walk_builder(root_path, options, None)
-                .threads(1)
-                .build();
-            for entry in walker.flatten() {
-                if cancel.load(Ordering::Relaxed) {
-                    cancelled = true;
-                    break 'roots;
-                }
-                let Some(ft) = entry.file_type() else {
-                    continue;
-                };
-                if !ft.is_file() {
-                    continue;
-                }
-                if total_matches >= MAX_CONTENT_MATCHES {
-                    limited = true;
-                    break 'roots;
-                }
-                let remaining = MAX_CONTENT_MATCHES - total_matches;
-                let (file_result, hit_cancel, file_limited) = search_file(
-                    entry.path(),
-                    root,
-                    root_path,
-                    &matcher,
-                    &cancel,
-                    remaining,
-                );
-                if hit_cancel {
-                    cancelled = true;
-                    break 'roots;
-                }
-                if file_limited {
-                    limited = true;
-                }
-                if let Some(file) = file_result {
-                    total_matches += file.matches.len();
-                    let _ = app.emit(
-                        EVENT_CONTENT,
-                        ContentSearchEvent {
-                            id,
-                            files: vec![file],
-                            matches: total_matches,
-                            done: false,
-                            cancelled: false,
-                            limited: false,
-                            error: None,
-                        },
+                .threads(worker_count)
+                .build_parallel();
+            let root_owned = root.clone();
+            let root_path_owned = root_path.to_path_buf();
+            walker.run(|| {
+                let app = app.clone();
+                let root = root_owned.clone();
+                let root_path = root_path_owned.clone();
+                let cancel = cancel.clone();
+                let total = total_matches.clone();
+                let limited = limited.clone();
+                let matcher = matcher.clone();
+                Box::new(move |result| {
+                    if cancel.load(Ordering::Relaxed) {
+                        return WalkState::Quit;
+                    }
+                    let Ok(entry) = result else {
+                        return WalkState::Continue;
+                    };
+                    let Some(ft) = entry.file_type() else {
+                        return WalkState::Continue;
+                    };
+                    if !ft.is_file() {
+                        return WalkState::Continue;
+                    }
+                    if total.load(Ordering::Relaxed) >= MAX_CONTENT_MATCHES {
+                        limited.store(true, Ordering::Relaxed);
+                        return WalkState::Quit;
+                    }
+                    let (file_result, hit_cancel, file_limited) = search_file(
+                        entry.path(),
+                        &root,
+                        &root_path,
+                        &matcher,
+                        &cancel,
                     );
-                }
+                    if hit_cancel {
+                        return WalkState::Quit;
+                    }
+                    if file_limited {
+                        limited.store(true, Ordering::Relaxed);
+                    }
+                    if let Some(mut file) = file_result {
+                        let wanted = file.matches.len();
+                        let allowed = reserve_matches(&total, wanted);
+                        if allowed == 0 {
+                            limited.store(true, Ordering::Relaxed);
+                            return WalkState::Quit;
+                        }
+                        if allowed < wanted {
+                            file.matches.truncate(allowed);
+                            limited.store(true, Ordering::Relaxed);
+                        }
+                        let running = total.load(Ordering::Relaxed);
+                        let _ = app.emit(
+                            EVENT_CONTENT,
+                            ContentSearchEvent {
+                                id,
+                                files: vec![file],
+                                matches: running,
+                                done: false,
+                                cancelled: false,
+                                limited: false,
+                                error: None,
+                            },
+                        );
+                        if running >= MAX_CONTENT_MATCHES {
+                            return WalkState::Quit;
+                        }
+                    }
+                    WalkState::Continue
+                })
+            });
+            if cancel.load(Ordering::Relaxed) {
+                break 'roots;
+            }
+            if total_matches.load(Ordering::Relaxed) >= MAX_CONTENT_MATCHES {
+                limited.store(true, Ordering::Relaxed);
+                break 'roots;
             }
         }
-        if cancel.load(Ordering::Relaxed) {
-            cancelled = true;
-        }
-        if total_matches >= MAX_CONTENT_MATCHES {
-            limited = true;
-        }
+        let cancelled = cancel.load(Ordering::Relaxed);
+        let total = total_matches.load(Ordering::Relaxed);
+        let is_limited = limited.load(Ordering::Relaxed) || total >= MAX_CONTENT_MATCHES;
         let _ = app.emit(
             EVENT_CONTENT,
             ContentSearchEvent {
                 id,
                 files: Vec::new(),
-                matches: total_matches,
+                matches: total,
                 done: true,
                 cancelled,
-                limited,
+                limited: is_limited,
                 error: None,
             },
         );
