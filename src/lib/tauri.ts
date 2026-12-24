@@ -3,15 +3,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 
+import type { ListOptions } from "./settings";
+
+export type { ListOptions };
+
 export interface DirEntry {
   name: string;
   path: string;
   is_dir: boolean;
 }
 
-export interface ListOptions {
-  showHidden: boolean;
-  showIgnored: boolean;
+export interface FileContent {
+  /** Text with `\n` line endings. */
+  content: string;
+  /** `utf-8`, `utf-8-bom`, `gbk`, `utf-16le` or `utf-16be`. */
+  encoding: string;
+  /** `\n` or `\r\n`. */
+  eol: string;
 }
 
 export interface AppError {
@@ -31,10 +39,16 @@ export interface QuickOpenItem {
 export const listDir = (path: string, options: ListOptions) =>
   invoke<DirEntry[]>("list_dir", { path, options });
 
-export const readFile = (path: string) => invoke<string>("read_file", { path });
+export const readFile = (path: string) => invoke<FileContent>("read_file", { path });
 
-export const writeFileAtomic = (path: string, content: string) =>
-  invoke<void>("write_file_atomic", { path, content });
+export const writeFileAtomic = (
+  path: string,
+  content: string,
+  encoding = "utf-8",
+  eol = "\n",
+) => invoke<void>("write_file_atomic", { path, content, encoding, eol });
+
+export const settingsPath = () => invoke<string>("settings_path");
 
 export const createFile = (parent: string, name: string) =>
   invoke<string>("create_file", { parent, name });

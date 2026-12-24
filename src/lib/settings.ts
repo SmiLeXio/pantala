@@ -1,29 +1,108 @@
-/** Editor-side settings persisted in localStorage. */
+/** Editor settings stored in the user's `settings.json` (one JSON file, shared with the UI). */
 
-import type { ListOptions } from "./tauri";
+export type ThemeMode = "dark" | "light" | "system";
 
-const STORAGE_KEY = "pantala-settings-v1";
+export interface EditorSettings {
+  theme: ThemeMode;
+  fontSize: number;
+  fontFamily: string;
+  tabSize: number;
+  lineNumbers: boolean;
+  wordWrap: boolean;
+  /** Save the active tab automatically after `autoSaveDelay` ms without edits. */
+  autoSave: boolean;
+  autoSaveDelay: number;
+  /** Strip trailing spaces/tabs on every line when saving. */
+  trimTrailingWhitespace: boolean;
+  showHidden: boolean;
+  showIgnored: boolean;
+}
 
-const DEFAULTS: ListOptions = { showHidden: false, showIgnored: false };
+export const DEFAULT_FONT_FAMILY =
+  '"Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace';
 
-export function loadSettings(): ListOptions {
+export const DEFAULT_SETTINGS: EditorSettings = {
+  theme: "dark",
+  fontSize: 13.5,
+  fontFamily: DEFAULT_FONT_FAMILY,
+  tabSize: 2,
+  lineNumbers: true,
+  wordWrap: false,
+  autoSave: false,
+  autoSaveDelay: 800,
+  trimTrailingWhitespace: false,
+  showHidden: false,
+  showIgnored: false,
+};
+
+/** localStorage key used by M1 for explorer options; migrated into settings.json. */
+const LEGACY_KEY = "pantala-settings-v1";
+
+export function loadLegacySettings(): Partial<EditorSettings> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULTS };
-    const data = JSON.parse(raw) as Partial<ListOptions>;
-    return {
-      showHidden: data.showHidden === true,
-      showIgnored: data.showIgnored === true,
-    };
+    const raw = localStorage.getItem(LEGACY_KEY);
+    if (!raw) return {};
+    const data = JSON.parse(raw) as Record<string, unknown>;
+    const out: Partial<EditorSettings> = {};
+    if (typeof data.showHidden === "boolean") out.showHidden = data.showHidden;
+    if (typeof data.showIgnored === "boolean") out.showIgnored = data.showIgnored;
+    return out;
   } catch {
-    return { ...DEFAULTS };
+    return {};
   }
 }
 
-export function saveSettings(settings: ListOptions): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
-  } catch {
-    // Best-effort.
-  }
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+/** Merge arbitrary JSON into a complete, validated settings object. */
+export function parseSettings(raw: unknown): EditorSettings {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const d = DEFAULT_SETTINGS;
+  const theme =
+    data.theme === "light" || data.theme === "dark" || data.theme === "system"
+      ? data.theme
+      : d.theme;
+  const fontSize =
+    typeof data.fontSize === "number" && Number.isFinite(data.fontSize)
+      ? clamp(data.fontSize, 8, 48)
+      : d.fontSize;
+  const fontFamily =
+    typeof data.fontFamily === "string" && data.fontFamily.trim()
+      ? data.fontFamily
+      : d.fontFamily;
+  const tabSize =
+    typeof data.tabSize === "number" && Number.isFinite(data.tabSize)
+      ? clamp(Math.round(data.tabSize), 1, 8)
+      : d.tabSize;
+  const autoSaveDelay =
+    typeof data.autoSaveDelay === "number" && Number.isFinite(data.autoSaveDelay)
+      ? clamp(Math.round(data.autoSaveDelay), 200, 10_000)
+      : d.autoSaveDelay;
+  const bool = (key: keyof EditorSettings): boolean =>
+    typeof data[key] === "boolean" ? (data[key] as boolean) : (d[key] as boolean);
+  return {
+    theme,
+    fontSize,
+    fontFamily,
+    tabSize,
+    lineNumbers: bool("lineNumbers"),
+    wordWrap: bool("wordWrap"),
+    autoSave: bool("autoSave"),
+    autoSaveDelay,
+    trimTrailingWhitespace: bool("trimTrailingWhitespace"),
+    showHidden: bool("showHidden"),
+    showIgnored: bool("showIgnored"),
+  };
+}
+
+export function serializeSettings(settings: EditorSettings): string {
+  return JSON.stringify(settings, null, 2) + "\n";
+}
+
+/** Read-only view of the settings for the explorer tree (kept separate from editor options). */
+export interface ListOptions {
+  showHidden: boolean;
+  showIgnored: boolean;
 }

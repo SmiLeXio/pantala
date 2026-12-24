@@ -23,6 +23,21 @@ export function languageLabel(path: string): string {
     css: "CSS",
     md: "Markdown",
     markdown: "Markdown",
+    py: "Python",
+    pyw: "Python",
+    rs: "Rust",
+    c: "C",
+    h: "C",
+    cc: "C++",
+    cpp: "C++",
+    cxx: "C++",
+    hpp: "C++",
+    java: "Java",
+    sql: "SQL",
+    xml: "XML",
+    svg: "XML",
+    yaml: "YAML",
+    yml: "YAML",
   };
   return labels[ext] ?? "Plain Text";
 }
@@ -65,6 +80,42 @@ export async function loadLanguageFor(path: string): Promise<LanguageSupport | n
     case "markdown": {
       const { markdown } = await import("@codemirror/lang-markdown");
       return markdown();
+    }
+    case "py":
+    case "pyw": {
+      const { python } = await import("@codemirror/lang-python");
+      return python();
+    }
+    case "rs": {
+      const { rust } = await import("@codemirror/lang-rust");
+      return rust();
+    }
+    case "c":
+    case "h":
+    case "cc":
+    case "cpp":
+    case "cxx":
+    case "hpp": {
+      const { cpp } = await import("@codemirror/lang-cpp");
+      return cpp();
+    }
+    case "java": {
+      const { java } = await import("@codemirror/lang-java");
+      return java();
+    }
+    case "sql": {
+      const { sql } = await import("@codemirror/lang-sql");
+      return sql();
+    }
+    case "xml":
+    case "svg": {
+      const { xml } = await import("@codemirror/lang-xml");
+      return xml();
+    }
+    case "yaml":
+    case "yml": {
+      const { yaml } = await import("@codemirror/lang-yaml");
+      return yaml();
     }
     default:
       return null;

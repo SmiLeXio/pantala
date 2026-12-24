@@ -57,3 +57,42 @@ body {
 .cm-editor .cm-content {
   caret-color: var(--color-accent);
 }
+
+/* Light theme overrides (Tailwind utilities read these CSS variables). */
+:root[data-theme="light"] {
+  --color-bg: #ffffff;
+  --color-panel: #f6f7f9;
+  --color-panel-2: #eef0f4;
+  --color-line: #dfe3ea;
+  --color-ink: #1f2430;
+  --color-muted: #5f6b7d;
+  --color-accent: #b7791f;
+  --color-accent-2: #9a5b00;
+}
+
+:root[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: #c7ced9;
+  background-clip: content-box;
+}
+
+:root[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: #a9b3c2;
+  background-clip: content-box;
+}
+
+/* Search match highlight inside the editor */
+.cm-searchMatch {
+  background-color: var(--search-match-bg, rgba(240, 180, 41, 0.25));
+  border-radius: 2px;
+}
+
+/* Indentation guides */
+.cm-indent-guide {
+  background-image: linear-gradient(
+    to right,
+    transparent calc(50% - 0.5px),
+    var(--indent-guide, #242a36) 50%,
+    transparent calc(50% + 0.5px)
+  );
+  background-repeat: no-repeat;
+}

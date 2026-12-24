@@ -2,6 +2,7 @@
 
 import { ROOT_COLORS } from "./colors";
 import type { CursorPos } from "./cursors";
+import type { PaneId } from "./editorStates";
 
 export interface RootConfig {
   path: string;
@@ -12,6 +13,8 @@ export interface RootConfig {
 export interface SessionTab {
   path: string;
   cursor: CursorPos | null;
+  scrollTop?: number;
+  pane?: PaneId;
 }
 
 export interface SessionState {
@@ -19,6 +22,10 @@ export interface SessionState {
   tabs: SessionTab[];
   activePath: string | null;
   expanded: string[];
+  /** Active tab path per pane. */
+  paneActive?: Record<PaneId, string | null>;
+  activePane?: PaneId;
+  splitOpen?: boolean;
 }
 
 const STORAGE_KEY = "pantala.session.v1";
@@ -63,6 +70,8 @@ export function loadSession(): SessionState | null {
               typeof t.cursor.head === "number"
                 ? { anchor: t.cursor.anchor, head: t.cursor.head }
                 : null,
+            scrollTop: typeof t.scrollTop === "number" ? t.scrollTop : undefined,
+            pane: t.pane === "side" ? ("side" as const) : ("main" as const),
           }))
       : [];
 
@@ -81,7 +90,18 @@ export function loadSession(): SessionState | null {
         ? expandedRaw
         : [...expandedRaw, data.root as string];
 
-    return { roots, tabs, activePath, expanded };
+    // M2 pane layout (optional; older sessions are single-pane).
+    const paneRaw = (data.paneActive && typeof data.paneActive === "object"
+      ? data.paneActive
+      : {}) as Record<string, unknown>;
+    const paneActive: Record<PaneId, string | null> = {
+      main: typeof paneRaw.main === "string" ? paneRaw.main : activePath,
+      side: typeof paneRaw.side === "string" ? paneRaw.side : null,
+    };
+    const activePane: PaneId = data.activePane === "side" ? "side" : "main";
+    const splitOpen = data.splitOpen === true;
+
+    return { roots, tabs, activePath, expanded, paneActive, activePane, splitOpen };
   } catch {
     return null;
   }

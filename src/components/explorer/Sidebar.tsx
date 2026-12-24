@@ -395,6 +395,16 @@ export function Sidebar() {
             <p className="mt-2 border-t border-line pt-2 text-[11px] leading-relaxed text-muted">
               .git 目录始终隐藏。更改会立即刷新文件树。
             </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsOpen(false);
+                useWorkspace.getState().setSettingsOpen(true);
+              }}
+              className="mt-2 w-full rounded border border-line px-2 py-1 text-[11px] text-muted hover:bg-panel hover:text-ink"
+            >
+              全部设置…
+            </button>
           </div>
         </>
       )}

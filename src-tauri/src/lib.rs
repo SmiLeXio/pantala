@@ -5,7 +5,7 @@ use tauri::Manager;
 use commands::clipboard::copy_to_clipboard;
 use commands::fs::{
     create_dir, create_file, delete_path, list_dir, read_file, rename_path, reveal_in_explorer,
-    write_file_atomic,
+    settings_path, write_file_atomic,
 };
 use commands::search::{cancel_search, search_files, SearchState};
 use commands::watch::{set_watch_roots, unwatch_dir, watch_dir, WatchState};
@@ -23,6 +23,7 @@ pub fn run() {
             list_dir,
             read_file,
             write_file_atomic,
+            settings_path,
             create_file,
             create_dir,
             rename_path,

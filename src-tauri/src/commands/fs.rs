@@ -76,17 +76,129 @@ pub fn list_dir(path: String, options: Option<ListOptions>) -> Result<Vec<DirEnt
     Ok(entries)
 }
 
-/// Read a file as UTF-8 text. Invalid sequences are replaced rather than failing.
+/// Text file contents plus the metadata needed to save it back unchanged.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileContent {
+    /// UTF-8 text with `\r\n` normalised to `\n`.
+    pub content: String,
+    /// One of: `utf-8`, `utf-8-bom`, `gbk`, `utf-16le`, `utf-16be`.
+    pub encoding: String,
+    /// Dominant line ending: `\n` or `\r\n`.
+    pub eol: String,
+}
+
+fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| {
+            if little_endian {
+                u16::from_le_bytes([pair[0], pair[1]])
+            } else {
+                u16::from_be_bytes([pair[0], pair[1]])
+            }
+        })
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// Decode bytes using BOM sniffing, strict UTF-8 and finally a GBK fallback.
+fn decode_bytes(bytes: &[u8]) -> (String, &'static str) {
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return (decode_utf16(&bytes[2..], true), "utf-16le");
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return (decode_utf16(&bytes[2..], false), "utf-16be");
+    }
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return (
+            String::from_utf8_lossy(&bytes[3..]).into_owned(),
+            "utf-8-bom",
+        );
+    }
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return (text.to_string(), "utf-8");
+    }
+    // Legacy Chinese text (GBK / GB18030 superset); fall back to lossy UTF-8 if that fails.
+    if let Some(text) = encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(bytes) {
+        return (text.into_owned(), "gbk");
+    }
+    (String::from_utf8_lossy(bytes).into_owned(), "utf-8")
+}
+
+fn encode_text(content: &str, encoding: &str, eol: &str) -> Result<Vec<u8>, AppError> {
+    let text = if eol == "\r\n" {
+        content.replace('\n', "\r\n")
+    } else {
+        content.to_string()
+    };
+    let mut out = Vec::with_capacity(text.len());
+    match encoding {
+        "utf-8-bom" => {
+            out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+            out.extend_from_slice(text.as_bytes());
+        }
+        "utf-16le" => {
+            out.extend_from_slice(&[0xFF, 0xFE]);
+            for unit in text.encode_utf16() {
+                out.extend_from_slice(&unit.to_le_bytes());
+            }
+        }
+        "utf-16be" => {
+            out.extend_from_slice(&[0xFE, 0xFF]);
+            for unit in text.encode_utf16() {
+                out.extend_from_slice(&unit.to_be_bytes());
+            }
+        }
+        "gbk" => {
+            let (encoded, _, had_errors) = encoding_rs::GBK.encode(&text);
+            if had_errors {
+                return Err(AppError::new(
+                    "FS.ENCODING",
+                    "当前文件编码为 GBK，内容包含 GBK 无法表示的字符；请先改用 UTF-8 保存",
+                ));
+            }
+            out.extend_from_slice(&encoded);
+        }
+        _ => out.extend_from_slice(text.as_bytes()),
+    }
+    Ok(out)
+}
+
+/// Read a text file: BOM sniffing, UTF-8 first, GBK fallback. Line endings are
+/// normalised to `\n` in `content`; the original EOL and encoding are reported separately.
 #[tauri::command]
-pub fn read_file(path: String) -> Result<String, AppError> {
+pub fn read_file(path: String) -> Result<FileContent, AppError> {
     let file = PathBuf::from(&path);
     let bytes = fs::read(&file).map_err(|e| AppError::io("读取文件", &file, e))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+
+    let is_utf16 = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
+    if !is_utf16 && bytes.contains(&0) {
+        return Err(AppError::new(
+            "FS.BINARY",
+            format!("暂不支持打开二进制文件：{}", file.display()),
+        ));
+    }
+
+    let (raw, encoding) = decode_bytes(&bytes);
+    let eol = if raw.contains("\r\n") { "\r\n" } else { "\n" };
+    let content = raw.replace("\r\n", "\n");
+    Ok(FileContent {
+        content,
+        encoding: encoding.to_string(),
+        eol: eol.to_string(),
+    })
 }
 
 /// Write a file atomically: write to a temp file in the same directory, then rename over it.
+/// `content` is expected to use `\n` line endings; `eol` and `encoding` restore the original format.
 #[tauri::command]
-pub fn write_file_atomic(path: String, content: String) -> Result<(), AppError> {
+pub fn write_file_atomic(
+    path: String,
+    content: String,
+    encoding: Option<String>,
+    eol: Option<String>,
+) -> Result<(), AppError> {
     let target = PathBuf::from(&path);
     let parent = target
         .parent()
@@ -95,6 +207,13 @@ pub fn write_file_atomic(path: String, content: String) -> Result<(), AppError> 
         .file_name()
         .ok_or_else(|| AppError::new("FS.INVALID_PATH", format!("无效的文件路径：{}", path)))?
         .to_string_lossy();
+    let encoding = encoding.unwrap_or_else(|| "utf-8".to_string());
+    let eol = eol.unwrap_or_else(|| "\n".to_string());
+    let bytes = encode_text(&content, &encoding, &eol)?;
+
+    if let Err(err) = fs::create_dir_all(parent) {
+        return Err(AppError::io("创建目录", parent, err));
+    }
 
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -104,7 +223,7 @@ pub fn write_file_atomic(path: String, content: String) -> Result<(), AppError> 
 
     let result = (|| -> std::io::Result<()> {
         let mut f = fs::File::create(&tmp)?;
-        f.write_all(content.as_bytes())?;
+        f.write_all(&bytes)?;
         f.sync_all()?;
         drop(f);
         // std::fs::rename uses MoveFileExW(MOVEFILE_REPLACE_EXISTING) on Windows,
@@ -117,6 +236,17 @@ pub fn write_file_atomic(path: String, content: String) -> Result<(), AppError> 
         return Err(AppError::io("保存文件", &target, err));
     }
     Ok(())
+}
+
+/// Absolute path of the user settings file (`settings.json` in the app config dir).
+#[tauri::command]
+pub fn settings_path(app: tauri::AppHandle) -> Result<String, AppError> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| AppError::new("CONFIG.PATH", format!("无法确定配置目录：{}", e)))?;
+    Ok(dir.join("settings.json").to_string_lossy().into_owned())
 }
 
 /// Reject empty names, path separators and traversal segments.

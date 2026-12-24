@@ -1,48 +1,121 @@
-import { useState } from "react";
+import { useState, type DragEvent } from "react";
 
-import { useWorkspace, type Tab } from "../../stores/workspace";
+import type { PaneId } from "../../lib/editorStates";
+import { useWorkspace } from "../../stores/workspace";
 
-export function TabBar() {
+interface DropTarget {
+  tabId: string | null;
+  after: boolean;
+}
+
+export function TabBar({ paneId }: { paneId: PaneId }) {
   const tabs = useWorkspace((s) => s.tabs);
-  const activeTabId = useWorkspace((s) => s.activeTabId);
+  const paneActive = useWorkspace((s) => s.paneActive[paneId]);
+  const requestCloseTab = useWorkspace((s) => s.requestCloseTab);
   const setActiveTab = useWorkspace((s) => s.setActiveTab);
-  const closeTab = useWorkspace((s) => s.closeTab);
-  const [pendingClose, setPendingClose] = useState<Tab | null>(null);
+  const reorderTab = useWorkspace((s) => s.reorderTab);
+  const toggleSplit = useWorkspace((s) => s.toggleSplit);
+  const isActivePane = useWorkspace((s) => s.activePane === paneId);
 
-  const requestClose = (tab: Tab) => {
-    if (tab.dirty) setPendingClose(tab);
-    else closeTab(tab.id);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+
+  const paneTabs = tabs.filter((t) => t.pane === paneId);
+
+  const clearDrag = () => {
+    setDragId(null);
+    setDropTarget(null);
   };
 
-  const confirmClose = () => {
-    if (pendingClose) closeTab(pendingClose.id);
-    setPendingClose(null);
+  const draggedId = (e: DragEvent): string | null =>
+    dragId ?? (e.dataTransfer.getData("text/plain") || null);
+
+  const onTabDragOver = (e: DragEvent<HTMLDivElement>, tabId: string) => {
+    if (!dragId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const rect = e.currentTarget.getBoundingClientRect();
+    const after = e.clientX > rect.left + rect.width / 2;
+    if (dropTarget?.tabId !== tabId || dropTarget.after !== after) {
+      setDropTarget({ tabId, after });
+    }
+  };
+
+  const onTabDrop = (e: DragEvent<HTMLDivElement>, tabId: string) => {
+    e.preventDefault();
+    const id = draggedId(e);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const after = e.clientX > rect.left + rect.width / 2;
+    if (id && id !== tabId) reorderTab(id, paneId, tabId, after);
+    clearDrag();
+  };
+
+  const onBarDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!dragId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    if (e.target === e.currentTarget && dropTarget !== null) setDropTarget(null);
+  };
+
+  const onBarDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const id = draggedId(e);
+    if (id) reorderTab(id, paneId, null, true);
+    clearDrag();
   };
 
   return (
-    <div className="flex h-9 shrink-0 items-stretch border-b border-line bg-panel">
-      <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
-        {tabs.map((tab) => {
-          const active = tab.id === activeTabId;
+    <div
+      className={`flex h-9 shrink-0 items-stretch border-b border-line bg-panel ${
+        isActivePane ? "" : "opacity-95"
+      }`}
+      onDragOver={onBarDragOver}
+      onDrop={onBarDrop}
+    >
+      <div
+        role="tablist"
+        aria-label={paneId === "side" ? "右侧分栏标签页" : "标签页"}
+        className="flex min-w-0 flex-1 items-stretch overflow-x-auto"
+      >
+        {paneTabs.map((tab) => {
+          const active = tab.id === paneActive;
+          const isDropTarget = dropTarget?.tabId === tab.id;
           return (
             <div
               key={tab.id}
               role="tab"
               aria-selected={active}
+              draggable
               title={`${tab.path}${tab.diskChanged ? "\n磁盘已变更" : ""}${tab.missing ? "\n文件已被删除" : ""}`}
               onClick={() => setActiveTab(tab.id)}
               onMouseDown={(e) => {
                 if (e.button === 1) {
                   e.preventDefault();
-                  requestClose(tab);
+                  requestCloseTab(tab.id);
                 }
               }}
-              className={`group flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line px-3 text-[13px] transition-colors ${
+              onDragStart={(e) => {
+                setDragId(tab.id);
+                e.dataTransfer.setData("text/plain", tab.id);
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragEnd={clearDrag}
+              onDragOver={(e) => onTabDragOver(e, tab.id)}
+              onDrop={(e) => onTabDrop(e, tab.id)}
+              className={`group relative flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line px-3 text-[13px] transition-colors ${
                 active
                   ? "bg-bg text-ink shadow-[inset_0_2px_0_0_var(--color-accent)]"
                   : "bg-panel text-muted hover:bg-panel-2 hover:text-ink"
-              }`}
+              } ${dragId === tab.id ? "opacity-50" : ""}`}
             >
+              {isDropTarget && (
+                <span
+                  aria-hidden
+                  className={`pointer-events-none absolute top-1 bottom-1 w-0.5 bg-accent ${
+                    dropTarget?.after ? "right-0" : "left-0"
+                  }`}
+                />
+              )}
               <span className="max-w-52 truncate">{tab.name}</span>
               {tab.missing && (
                 <span title="文件已被删除" className="text-[11px] font-bold text-red-400">
@@ -60,7 +133,7 @@ export function TabBar() {
                 title={tab.dirty ? "有未保存的更改" : "关闭"}
                 onClick={(e) => {
                   e.stopPropagation();
-                  requestClose(tab);
+                  requestCloseTab(tab.id);
                 }}
                 className="ml-0.5 flex h-4 w-4 items-center justify-center rounded text-[13px] leading-none hover:bg-panel-2 hover:text-ink"
               >
@@ -82,36 +155,20 @@ export function TabBar() {
         })}
       </div>
 
-      {pendingClose && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-          onMouseDown={() => setPendingClose(null)}
+      {paneId === "side" && (
+        <button
+          type="button"
+          onClick={toggleSplit}
+          title="关闭分栏 (Ctrl+\)"
+          aria-label="关闭分栏"
+          className="flex w-8 shrink-0 items-center justify-center border-l border-line text-muted hover:bg-panel-2 hover:text-ink"
         >
-          <div
-            className="w-80 rounded-lg border border-line bg-panel-2 p-4 shadow-xl"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <p className="text-sm text-ink">
-              「{pendingClose.name}」有未保存的更改，仍要关闭吗？
-            </p>
-            <div className="mt-4 flex justify-end gap-2 text-[13px]">
-              <button
-                type="button"
-                onClick={() => setPendingClose(null)}
-                className="rounded border border-line px-3 py-1 text-muted hover:bg-panel hover:text-ink"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={confirmClose}
-                className="rounded bg-accent px-3 py-1 font-medium text-[#1a1405] hover:bg-accent-2"
-              >
-                关闭
-              </button>
-            </div>
-          </div>
-        </div>
+          <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.3">
+            <rect x="2" y="3" width="12" height="10" rx="1.5" />
+            <path d="M8 3v10" />
+            <path d="M4.5 6l1.5 2-1.5 2" />
+          </svg>
+        </button>
       )}
     </div>
   );

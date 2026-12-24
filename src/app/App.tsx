@@ -1,31 +1,100 @@
 import { useEffect } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+import { CommandPalette } from "../components/CommandPalette";
 import { Editor } from "../components/editor/Editor";
 import { TabBar } from "../components/editor/TabBar";
 import { Sidebar } from "../components/explorer/Sidebar";
+import { GotoLine } from "../components/GotoLine";
+import { PendingCloseDialog } from "../components/PendingCloseDialog";
 import { QuickOpen } from "../components/QuickOpen";
+import { SettingsPanel } from "../components/SettingsPanel";
 import { StatusBar } from "../components/StatusBar";
+import type { PaneId } from "../lib/editorStates";
+import { applyDocumentTheme, useResolvedDark } from "../lib/theme";
 import { useWorkspace, type FsChange } from "../stores/workspace";
 
 interface FsChangePayload {
   changes: FsChange[];
 }
 
-export default function App() {
-  const activeTabId = useWorkspace((s) => s.activeTabId);
+function EditorPane({ paneId }: { paneId: PaneId }) {
+  const paneTabId = useWorkspace((s) => s.paneActive[paneId]);
+  const paneHasTabs = useWorkspace((s) => s.tabs.some((t) => t.pane === paneId));
+  const anyTabs = useWorkspace((s) => s.tabs.length > 0);
+  const splitOpen = useWorkspace((s) => s.splitOpen);
   const hasRoots = useWorkspace((s) => s.roots.length > 0);
   const addRootDialog = useWorkspace((s) => s.addRootDialog);
+
+  const showSplitHint = splitOpen && anyTabs && (!paneTabId || (paneId === "side" && !paneHasTabs));
+  const showWelcome = paneId === "main" && !anyTabs;
+
+  return (
+    <section
+      className="flex min-w-0 flex-1 flex-col"
+      onMouseDownCapture={() => {
+        const store = useWorkspace.getState();
+        if (store.activePane !== paneId) store.setActivePane(paneId);
+      }}
+    >
+      <TabBar paneId={paneId} />
+      <div className="relative min-h-0 flex-1">
+        <Editor paneId={paneId} />
+        {showSplitHint && !showWelcome && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-bg px-6 text-center">
+            <p className="text-[13px] text-muted">拆分视图</p>
+            <p className="max-w-xs text-[12px] leading-relaxed text-muted/80">
+              从文件树、Ctrl+P 或拖动标签页在此栏打开文件；Ctrl+\ 或标签栏右侧按钮关闭分栏。
+            </p>
+          </div>
+        )}
+        {showWelcome && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-bg px-6 text-center">
+            <p className="text-base font-medium text-ink">Pantala</p>
+            <p className="max-w-sm text-[13px] leading-relaxed text-muted">
+              {hasRoots
+                ? "从左侧文件树选择一个文件开始编辑，Ctrl+P 快速打开，Ctrl+Shift+P 打开命令面板。"
+                : "添加一个或多个文件夹开始编辑。Ctrl+S 保存，Ctrl+P 快速打开，Ctrl+Shift+P 命令面板。"}
+            </p>
+            {!hasRoots && (
+              <button
+                type="button"
+                onClick={() => void addRootDialog()}
+                className="rounded-md bg-accent px-4 py-1.5 text-[13px] font-medium text-[#1a1405] hover:bg-accent-2"
+              >
+                添加文件夹
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export default function App() {
   const quickOpenOpen = useWorkspace((s) => s.quickOpenOpen);
+  const commandPaletteOpen = useWorkspace((s) => s.commandPaletteOpen);
+  const settingsOpen = useWorkspace((s) => s.settingsOpen);
+  const gotoOpen = useWorkspace((s) => s.gotoOpen);
+  const sidebarVisible = useWorkspace((s) => s.sidebarVisible);
+  const splitOpen = useWorkspace((s) => s.splitOpen);
+  const theme = useWorkspace((s) => s.settings.theme);
+  const dark = useResolvedDark(theme);
   const title = useWorkspace((s) => {
     const tab = s.tabs.find((t) => t.id === s.activeTabId);
     return tab ? `${tab.dirty ? "● " : ""}${tab.name} — Pantala` : "Pantala";
   });
 
-  // Restore last session once on startup.
+  // Restore settings + last session once on startup.
   useEffect(() => {
-    void useWorkspace.getState().restoreSession();
+    void useWorkspace.getState().init();
   }, []);
+
+  // Apply the resolved theme to the document chrome.
+  useEffect(() => {
+    applyDocumentTheme(dark);
+  }, [dark]);
 
   // Subscribe to filesystem watcher events from Rust.
   useEffect(() => {
@@ -45,19 +114,59 @@ export default function App() {
     };
   }, []);
 
-  // Global shortcuts: Ctrl/Cmd+S to save, Ctrl/Cmd+P for quick open.
+  // Global shortcuts.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
-      if (key === "s") {
-        e.preventDefault();
-        void useWorkspace.getState().saveActive();
-      } else if (key === "p") {
-        e.preventDefault();
-        const store = useWorkspace.getState();
-        if (store.roots.length === 0) return;
-        store.setQuickOpenOpen(!store.quickOpenOpen);
+      const store = useWorkspace.getState();
+      if (e.shiftKey) {
+        if (key === "p") {
+          e.preventDefault();
+          store.setCommandPaletteOpen(!store.commandPaletteOpen);
+        }
+        return;
+      }
+      switch (key) {
+        case "s":
+          e.preventDefault();
+          void store.saveActive();
+          break;
+        case "p": {
+          e.preventDefault();
+          if (store.roots.length === 0) return;
+          if (store.commandPaletteOpen) store.setCommandPaletteOpen(false);
+          store.setQuickOpenOpen(!store.quickOpenOpen);
+          break;
+        }
+        case "f":
+          e.preventDefault();
+          if (!store.activeTabId) return;
+          store.setCommandPaletteOpen(false);
+          store.setQuickOpenOpen(false);
+          store.openFind(store.activePane, false);
+          break;
+        case "h":
+          e.preventDefault();
+          if (!store.activeTabId) return;
+          store.setCommandPaletteOpen(false);
+          store.setQuickOpenOpen(false);
+          store.openFind(store.activePane, true);
+          break;
+        case "g":
+          e.preventDefault();
+          if (store.activeTabId) store.setGotoOpen(true);
+          break;
+        case "b":
+          e.preventDefault();
+          store.toggleSidebar();
+          break;
+        case "\\":
+          e.preventDefault();
+          store.toggleSplit();
+          break;
+        default:
+          break;
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -72,35 +181,23 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-bg text-[13px] text-ink select-none">
       <div className="flex min-h-0 flex-1">
-        <Sidebar />
-        <main className="flex min-w-0 flex-1 flex-col">
-          <TabBar />
-          <div className="relative min-h-0 flex-1">
-            <Editor />
-            {!activeTabId && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-bg px-6 text-center">
-                <p className="text-base font-medium text-ink">Pantala</p>
-                <p className="max-w-sm text-[13px] leading-relaxed text-muted">
-                  {hasRoots
-                    ? "从左侧文件树选择一个文件开始编辑，Ctrl+P 快速打开。"
-                    : "添加一个或多个文件夹开始编辑。Ctrl+S 保存，Ctrl+P 快速打开。"}
-                </p>
-                {!hasRoots && (
-                  <button
-                    type="button"
-                    onClick={() => void addRootDialog()}
-                    className="rounded-md bg-accent px-4 py-1.5 text-[13px] font-medium text-[#1a1405] hover:bg-accent-2"
-                  >
-                    添加文件夹
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+        {sidebarVisible && <Sidebar />}
+        <main className="flex min-w-0 flex-1">
+          <EditorPane paneId="main" />
+          {splitOpen && (
+            <>
+              <div className="w-px shrink-0 bg-line" />
+              <EditorPane paneId="side" />
+            </>
+          )}
         </main>
       </div>
       <StatusBar />
       {quickOpenOpen && <QuickOpen />}
+      {commandPaletteOpen && <CommandPalette />}
+      {settingsOpen && <SettingsPanel />}
+      {gotoOpen && <GotoLine />}
+      <PendingCloseDialog />
     </div>
   );
 }

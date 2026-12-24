@@ -1,0 +1,300 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { fuzzyMatch } from "../lib/fuzzy";
+import { useWorkspace } from "../stores/workspace";
+
+interface Command {
+  id: string;
+  title: string;
+  shortcut?: string;
+  run: () => void | Promise<void>;
+}
+
+const THEME_LABEL: Record<string, string> = {
+  dark: "深色",
+  light: "浅色",
+  system: "跟随系统",
+};
+
+export function CommandPalette() {
+  const setOpen = useWorkspace((s) => s.setCommandPaletteOpen);
+  // Subscribe so dynamic command titles stay current while the palette is open.
+  const settings = useWorkspace((s) => s.settings);
+  const splitOpen = useWorkspace((s) => s.splitOpen);
+  const sidebarVisible = useWorkspace((s) => s.sidebarVisible);
+  const activeTabId = useWorkspace((s) => s.activeTabId);
+
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const close = () => setOpen(false);
+
+  const commands = useMemo<Command[]>(() => {
+    const s = () => useWorkspace.getState();
+    const nextTheme = (): "dark" | "light" | "system" =>
+      s().settings.theme === "dark" ? "light" : s().settings.theme === "light" ? "system" : "dark";
+    const list: Command[] = [
+      {
+        id: "quick-open",
+        title: "快速打开文件…",
+        shortcut: "Ctrl+P",
+        run: () => {
+          close();
+          s().setQuickOpenOpen(true);
+        },
+      },
+      {
+        id: "find",
+        title: "查找",
+        shortcut: "Ctrl+F",
+        run: () => {
+          close();
+          s().openFind(s().activePane, false);
+        },
+      },
+      {
+        id: "replace",
+        title: "查找和替换",
+        shortcut: "Ctrl+H",
+        run: () => {
+          close();
+          s().openFind(s().activePane, true);
+        },
+      },
+      {
+        id: "goto",
+        title: "跳转到行…",
+        shortcut: "Ctrl+G",
+        run: () => {
+          close();
+          s().setGotoOpen(true);
+        },
+      },
+      {
+        id: "save",
+        title: "保存文件",
+        shortcut: "Ctrl+S",
+        run: () => {
+          close();
+          void s().saveActive();
+        },
+      },
+      {
+        id: "close-tab",
+        title: "关闭当前标签页",
+        shortcut: "中键",
+        run: () => {
+          close();
+          const st = s();
+          if (st.activeTabId) st.requestCloseTab(st.activeTabId);
+        },
+      },
+      {
+        id: "split",
+        title: splitOpen ? "关闭分栏" : "拆分编辑器（左右两栏）",
+        shortcut: "Ctrl+\\",
+        run: () => {
+          close();
+          s().toggleSplit();
+        },
+      },
+      {
+        id: "sidebar",
+        title: sidebarVisible ? "隐藏侧栏" : "显示侧栏",
+        shortcut: "Ctrl+B",
+        run: () => {
+          close();
+          s().toggleSidebar();
+        },
+      },
+      {
+        id: "wrap",
+        title: settings.wordWrap ? "关闭自动换行" : "开启自动换行",
+        run: () => {
+          close();
+          void s().updateSettings({ wordWrap: !s().settings.wordWrap });
+        },
+      },
+      {
+        id: "line-numbers",
+        title: settings.lineNumbers ? "隐藏行号" : "显示行号",
+        run: () => {
+          close();
+          void s().updateSettings({ lineNumbers: !s().settings.lineNumbers });
+        },
+      },
+      {
+        id: "trim",
+        title: settings.trimTrailingWhitespace ? "关闭保存时清理行尾空白" : "开启保存时清理行尾空白",
+        run: () => {
+          close();
+          void s().updateSettings({ trimTrailingWhitespace: !s().settings.trimTrailingWhitespace });
+        },
+      },
+      {
+        id: "auto-save",
+        title: settings.autoSave ? "关闭自动保存" : "开启自动保存",
+        run: () => {
+          close();
+          void s().updateSettings({ autoSave: !s().settings.autoSave });
+        },
+      },
+      {
+        id: "theme",
+        title: `切换主题（当前：${THEME_LABEL[settings.theme] ?? settings.theme}）`,
+        run: () => {
+          close();
+          void s().updateSettings({ theme: nextTheme() });
+        },
+      },
+      {
+        id: "show-ignored",
+        title: settings.showIgnored ? "隐藏被忽略文件" : "显示被忽略文件（.gitignore / .ignore）",
+        run: () => {
+          close();
+          void s().updateSettings({ showIgnored: !s().settings.showIgnored });
+        },
+      },
+      {
+        id: "show-hidden",
+        title: settings.showHidden ? "隐藏隐藏文件" : "显示隐藏文件",
+        run: () => {
+          close();
+          void s().updateSettings({ showHidden: !s().settings.showHidden });
+        },
+      },
+      {
+        id: "add-root",
+        title: "添加文件夹…",
+        run: () => {
+          close();
+          void s().addRootDialog();
+        },
+      },
+      {
+        id: "settings",
+        title: "打开设置",
+        run: () => {
+          close();
+          s().setSettingsOpen(true);
+        },
+      },
+      {
+        id: "settings-file",
+        title: "打开设置文件 (settings.json)",
+        run: () => {
+          close();
+          const st = s();
+          if (st.settingsPath) void st.openFile(st.settingsPath);
+        },
+      },
+    ];
+    return list;
+  }, [settings, splitOpen, sidebarVisible, activeTabId]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim();
+    if (!q) return commands;
+    return commands.filter((c) => fuzzyMatch(q, c.title) || (c.shortcut && fuzzyMatch(q, c.shortcut)));
+  }, [commands, query]);
+
+  useEffect(() => {
+    setQuery("");
+    setSelected(0);
+    const input = inputRef.current;
+    if (input) {
+      input.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    setSelected((s) => Math.min(s, Math.max(0, filtered.length - 1)));
+  }, [filtered.length]);
+
+  useEffect(() => {
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-index="${selected}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
+
+  const runCommand = (cmd: Command | undefined) => {
+    if (cmd) void cmd.run();
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setSelected((s) => Math.min(filtered.length - 1, s + 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setSelected((s) => Math.max(0, s - 1));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      runCommand(filtered[selected]);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[75] flex items-start justify-center bg-black/40 pt-[12vh]"
+      onMouseDown={close}
+    >
+      <div
+        role="dialog"
+        aria-label="命令面板"
+        className="flex w-[560px] max-w-[92vw] flex-col overflow-hidden rounded-lg border border-line bg-panel-2 shadow-2xl"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center gap-2 border-b border-line px-3">
+          <span className="shrink-0 text-[11px] font-semibold tracking-wide text-muted">›_</span>
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelected(0);
+            }}
+            onKeyDown={onKeyDown}
+            aria-label="输入命令"
+            placeholder="输入命令…"
+            spellCheck={false}
+            className="h-10 min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-muted/70"
+          />
+        </div>
+        <div ref={listRef} className="max-h-[52vh] overflow-y-auto py-1">
+          {filtered.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-muted">没有匹配的命令</div>
+          ) : (
+            filtered.map((cmd, index) => (
+              <button
+                key={cmd.id}
+                type="button"
+                data-index={index}
+                onMouseEnter={() => setSelected(index)}
+                onClick={() => runCommand(cmd)}
+                className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-[13px] ${
+                  index === selected ? "bg-line text-ink" : "text-muted hover:bg-panel"
+                }`}
+              >
+                <span className="truncate">{cmd.title}</span>
+                {cmd.shortcut && (
+                  <span className="shrink-0 rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">
+                    {cmd.shortcut}
+                  </span>
+                )}
+              </button>
+            ))
+          )}
+        </div>
+        <div className="flex items-center justify-between border-t border-line px-3 py-1 text-[11px] text-muted">
+          <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
+          <span>{filtered.length} 条命令</span>
+        </div>
+      </div>
+    </div>
+  );
+}

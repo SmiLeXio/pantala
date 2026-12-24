@@ -1,5 +1,10 @@
-import { useEffect, useRef } from "react";
-import { EditorState, Compartment, type Extension } from "@codemirror/state";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  Compartment,
+  EditorSelection,
+  EditorState,
+  type Extension,
+} from "@codemirror/state";
 import {
   EditorView,
   drawSelection,
@@ -11,25 +16,63 @@ import {
   lineNumbers,
   type ViewUpdate,
 } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
+import {
+  addCursorAbove,
+  addCursorBelow,
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+} from "@codemirror/commands";
+import {
+  bracketMatching,
+  defaultHighlightStyle,
+  indentOnInput,
+  indentUnit,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { oneDark } from "@codemirror/theme-one-dark";
 
+import { columnSelection } from "../../lib/columnSelection";
 import { cursors } from "../../lib/cursors";
+import {
+  bindPaneView,
+  editorStates,
+  forEachPaneView,
+  getPaneView,
+  getViewTab,
+  notifyTabChange,
+  scrollTops,
+  setViewTab,
+  unbindPaneView,
+  type PaneId,
+} from "../../lib/editorStates";
+import { indentGuides } from "../../lib/indentGuides";
 import { loadLanguageFor } from "../../lib/languages";
+import {
+  EMPTY_SEARCH,
+  searchField,
+  searchHighlighter,
+  setSearchQuery,
+  type SearchQueryState,
+} from "../../lib/search";
+import type { EditorSettings } from "../../lib/settings";
+import { useResolvedDark } from "../../lib/theme";
 import { useWorkspace } from "../../stores/workspace";
+import { FindBar } from "./FindBar";
 
-/** Tab id -> latest EditorState. Kept across tab switches and component unmounts. */
-const editorStates = new Map<string, EditorState>();
 /** Tab ids for which a language load has already been kicked off. */
 const languageRequested = new Set<string>();
-/** Shared compartment so language support can be swapped in after creation. */
+
+/** Compartments so language, theme and view options can be swapped without recreating state. */
 const languageSlot = new Compartment();
+const themeSlot = new Compartment();
+const tabSlot = new Compartment();
+const wrapSlot = new Compartment();
+const gutterSlot = new Compartment();
 
-/** Id of the tab currently shown by the mounted view; read by the update listener. */
-let currentTabId: string | null = null;
-
-const pantalaTheme = EditorView.theme(
+const pantalaDark = EditorView.theme(
   {
     "&": {
       height: "100%",
@@ -38,8 +81,8 @@ const pantalaTheme = EditorView.theme(
       color: "#d7dae0",
     },
     ".cm-scroller": {
-      fontFamily: '"Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace',
-      fontSize: "13.5px",
+      fontFamily: "var(--editor-font)",
+      fontSize: "var(--editor-font-size)",
       lineHeight: "1.65",
     },
     ".cm-gutters": {
@@ -67,43 +110,203 @@ const pantalaTheme = EditorView.theme(
   { dark: true },
 );
 
-function handleUpdate(update: ViewUpdate) {
-  if (!currentTabId) return;
-  if (!update.docChanged && !update.selectionSet) return;
+const pantalaLight = EditorView.theme(
+  {
+    "&": {
+      height: "100%",
+      width: "100%",
+      backgroundColor: "#ffffff",
+      color: "#1f2430",
+    },
+    ".cm-scroller": {
+      fontFamily: "var(--editor-font)",
+      fontSize: "var(--editor-font-size)",
+      lineHeight: "1.65",
+    },
+    ".cm-gutters": {
+      backgroundColor: "#f7f8fa",
+      color: "#8a94a6",
+      borderRight: "1px solid #e5e8ee",
+    },
+    ".cm-activeLineGutter": {
+      backgroundColor: "#eef1f5",
+      color: "#4b5565",
+    },
+    ".cm-activeLine": {
+      backgroundColor: "#f6f8fb",
+    },
+    "&.cm-focused": {
+      outline: "none",
+    },
+    ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
+      backgroundColor: "#cfe0fb",
+    },
+    ".cm-cursor": {
+      borderLeftColor: "#b7791f",
+    },
+  },
+  { dark: false },
+);
 
-  const tabId = currentTabId;
+function themeExtensions(dark: boolean): Extension {
+  return dark
+    ? [oneDark, pantalaDark]
+    : [pantalaLight, syntaxHighlighting(defaultHighlightStyle, { fallback: true })];
+}
+
+function tabExtensions(tabSize: number): Extension {
+  const size = Math.max(1, Math.round(tabSize) || 2);
+  return [EditorState.tabSize.of(size), indentUnit.of(" ".repeat(size))];
+}
+
+function configExtensions(settings: EditorSettings, dark: boolean): Extension[] {
+  return [
+    themeSlot.of(themeExtensions(dark)),
+    tabSlot.of(tabExtensions(settings.tabSize)),
+    wrapSlot.of(settings.wordWrap ? EditorView.lineWrapping : []),
+    gutterSlot.of(settings.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []),
+  ];
+}
+
+/** Ctrl+D: select the word under the caret, then add the next occurrence each press. */
+function selectNextOccurrence(view: EditorView): boolean {
+  const state = view.state;
+  const ranges = [...state.selection.ranges];
+  const main = state.selection.main;
+  if (main.empty) {
+    const line = state.doc.lineAt(main.head);
+    const text = line.text;
+    const rel = main.head - line.from;
+    const isWord = (ch: string | undefined) => !!ch && /[\w$]/.test(ch);
+    if (!isWord(text[rel]) && !isWord(text[rel - 1])) return false;
+    let start = rel;
+    let end = rel;
+    while (start > 0 && isWord(text[start - 1])) start -= 1;
+    while (end < text.length && isWord(text[end])) end += 1;
+    if (end === start) return false;
+    const range = EditorSelection.range(line.from + start, line.from + end);
+    view.dispatch({
+      selection: EditorSelection.create([range], 0),
+      userEvent: "select.next",
+    });
+    return true;
+  }
+  const needle = state.doc.sliceString(main.from, main.to);
+  if (!needle) return false;
+  const text = state.doc.toString();
+  const sorted = ranges.sort((a, b) => a.from - b.from);
+  const isSelected = (from: number, to: number) =>
+    sorted.some((r) => r.from === from && r.to === to);
+  let candidate: { from: number; to: number } | null = null;
+  let wrapped = false;
+  let idx = text.indexOf(needle, sorted[sorted.length - 1].to);
+  while (idx >= 0) {
+    if (!isSelected(idx, idx + needle.length)) {
+      candidate = { from: idx, to: idx + needle.length };
+      break;
+    }
+    idx = text.indexOf(needle, idx + 1);
+  }
+  if (!candidate && !wrapped) {
+    wrapped = true;
+    idx = text.indexOf(needle, 0);
+    while (idx >= 0 && !candidate) {
+      if (!isSelected(idx, idx + needle.length)) {
+        candidate = { from: idx, to: idx + needle.length };
+      } else {
+        idx = text.indexOf(needle, idx + 1);
+      }
+    }
+  }
+  if (!candidate) return true;
+  const range = EditorSelection.range(candidate.from, candidate.to);
+  const all = [...sorted, range].sort((a, b) => a.from - b.from);
+  const mainIndex = all.findIndex(
+    (r) => r.from === range.from && r.to === range.to && r.anchor === range.anchor,
+  );
+  view.dispatch({
+    selection: EditorSelection.create(all, mainIndex < 0 ? all.length - 1 : mainIndex),
+    effects: EditorView.scrollIntoView(candidate.from, { y: "center" }),
+    userEvent: "select.next",
+  });
+  return true;
+}
+
+function handleUpdate(update: ViewUpdate) {
+  const view = update.view;
+  const tabId = getViewTab(view);
+  if (!tabId) return;
   const state = update.state;
   editorStates.set(tabId, state);
+  if (!update.docChanged && !update.selectionSet) return;
 
   const sel = state.selection.main;
   cursors.set(tabId, { anchor: sel.anchor, head: sel.head });
-  const line = state.doc.lineAt(sel.head);
   const store = useWorkspace.getState();
-  store.setCursorPos(line.number, sel.head - line.from + 1);
+  if (store.activeTabId === tabId) {
+    const line = state.doc.lineAt(sel.head);
+    store.setCursorPos(line.number, sel.head - line.from + 1);
+  }
   if (update.docChanged) {
     store.updateContent(tabId, state.doc.toString());
   }
-  store.persistSoon();
+  notifyTabChange(tabId);
 }
 
-function baseExtensions(): Extension[] {
+function baseExtensions(settings: EditorSettings, dark: boolean): Extension[] {
   return [
-    lineNumbers(),
-    highlightActiveLineGutter(),
+    EditorState.allowMultipleSelections.of(true),
     highlightSpecialChars(),
     history(),
     drawSelection(),
     dropCursor(),
-    indentOnInput(),
-    indentUnit.of("  "),
-    EditorState.tabSize.of(2),
-    bracketMatching(),
     highlightActiveLine(),
-    keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-    oneDark,
-    pantalaTheme,
+    indentOnInput(),
+    bracketMatching(),
+    closeBrackets(),
+    EditorView.updateListener.of(handleUpdate),
+    searchField,
+    searchHighlighter,
+    indentGuides,
+    columnSelection,
+    keymap.of([
+      { key: "Mod-d", run: selectNextOccurrence },
+      { key: "Mod-Alt-ArrowUp", run: addCursorAbove },
+      { key: "Mod-Alt-ArrowDown", run: addCursorBelow },
+      ...closeBracketsKeymap,
+      ...defaultKeymap,
+      ...historyKeymap,
+      indentWithTab,
+    ]),
+    ...configExtensions(settings, dark),
     languageSlot.of([]),
   ];
+}
+
+let lastConfigKey = "";
+function applyEditorSettings(settings: EditorSettings, dark: boolean): void {
+  const key = `${dark}|${settings.tabSize}|${settings.wordWrap}|${settings.lineNumbers}`;
+  if (key === lastConfigKey) return;
+  lastConfigKey = key;
+  const effects = [
+    themeSlot.reconfigure(themeExtensions(dark)),
+    tabSlot.reconfigure(tabExtensions(settings.tabSize)),
+    wrapSlot.reconfigure(settings.wordWrap ? EditorView.lineWrapping : []),
+    gutterSlot.reconfigure(settings.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []),
+  ];
+  for (const [id, state] of [...editorStates]) {
+    try {
+      const next = state.update({ effects }).state;
+      editorStates.set(id, next);
+    } catch {
+      // A state that can no longer be updated is dropped; it will be rebuilt from the buffer.
+    }
+  }
+  forEachPaneView((view, tabId) => {
+    if (!tabId) return;
+    const next = editorStates.get(tabId);
+    if (next && view.state !== next) view.setState(next);
+  });
 }
 
 function clampSelection(anchor: number, head: number, docLength: number) {
@@ -113,33 +316,112 @@ function clampSelection(anchor: number, head: number, docLength: number) {
   };
 }
 
-function placeholderState(): EditorState {
+function placeholderState(settings: EditorSettings, dark: boolean): EditorState {
   return EditorState.create({
     doc: "",
-    extensions: [EditorView.editable.of(false), pantalaTheme],
+    extensions: [EditorView.editable.of(false), ...configExtensions(settings, dark)],
   });
 }
 
-export function Editor() {
+interface FindState {
+  open: boolean;
+  replace: boolean;
+  options: SearchQueryState;
+  focusSeq: number;
+}
+
+const CLOSED_FIND: FindState = {
+  open: false,
+  replace: false,
+  options: EMPTY_SEARCH,
+  focusSeq: 0,
+};
+
+export function Editor({ paneId }: { paneId: PaneId }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const activeTabId = useWorkspace((s) => s.activeTabId);
+  const settings = useWorkspace((s) => s.settings);
+  const paneTabId = useWorkspace((s) => s.paneActive[paneId]);
   const tabIdsKey = useWorkspace((s) => s.tabs.map((t) => t.id).join("\n"));
   const reloadToken = useWorkspace((s) => s.reloadToken);
+  const findRequest = useWorkspace((s) => s.findRequest);
+  const dark = useResolvedDark(settings.theme);
 
-  // Create the single EditorView once.
+  const [find, setFind] = useState<FindState>(CLOSED_FIND);
+  const findRef = useRef(find);
+  findRef.current = find;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const darkRef = useRef(dark);
+  darkRef.current = dark;
+  const seenFindSeq = useRef(0);
+
+  // Create this pane's EditorView once.
   useEffect(() => {
     const view = new EditorView({
-      state: placeholderState(),
+      state: placeholderState(settingsRef.current, darkRef.current),
       parent: containerRef.current!,
     });
     viewRef.current = view;
+    setViewTab(view, null);
+    bindPaneView(paneId, view);
     return () => {
+      const tabId = getViewTab(view);
+      if (tabId) scrollTops.set(tabId, view.scrollDOM.scrollTop);
+      unbindPaneView(paneId, view);
       view.destroy();
       viewRef.current = null;
-      currentTabId = null;
     };
-  }, []);
+  }, [paneId]);
+
+  // Reconfigure all editor states when relevant settings or the resolved theme change.
+  useEffect(() => {
+    applyEditorSettings(settings, dark);
+  }, [settings, dark]);
+
+  // Global Ctrl+F / Ctrl+H request routed to this pane.
+  useEffect(() => {
+    if (!findRequest || findRequest.pane !== paneId) return;
+    if (findRequest.seq === seenFindSeq.current) return;
+    seenFindSeq.current = findRequest.seq;
+    // Prefill the query with the selected text when it is a single-line snippet.
+    let prefill: string | null = null;
+    const view = viewRef.current;
+    if (view && view.state.field(searchField, false)) {
+      const sel = view.state.selection.main;
+      if (!sel.empty && sel.to - sel.from <= 200) {
+        const text = view.state.sliceDoc(sel.from, sel.to);
+        if (!text.includes("\n")) prefill = text;
+      }
+    }
+    setFind((f) => ({
+      ...f,
+      open: true,
+      replace: findRequest.replace,
+      focusSeq: findRequest.seq,
+      options: prefill !== null ? { ...f.options, query: prefill } : f.options,
+    }));
+  }, [findRequest, paneId]);
+
+  // Keep the search query (and highlights) in sync with the find bar.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (!view.state.field(searchField, false)) return;
+    const tabId = getViewTab(view);
+    if (!tabId) return;
+    const q = find.open && find.options.query ? find.options : EMPTY_SEARCH;
+    const cur = view.state.field(searchField);
+    if (
+      cur.query === q.query &&
+      cur.caseSensitive === q.caseSensitive &&
+      cur.wholeWord === q.wholeWord &&
+      cur.regex === q.regex
+    ) {
+      return;
+    }
+    view.dispatch({ effects: setSearchQuery.of(q) });
+  }, [find.open, find.options]);
 
   // Forget state for closed tabs.
   useEffect(() => {
@@ -153,59 +435,87 @@ export function Editor() {
     for (const id of [...cursors.keys()]) {
       if (!openIds.has(id)) cursors.delete(id);
     }
+    for (const id of [...scrollTops.keys()]) {
+      if (!openIds.has(id)) scrollTops.delete(id);
+    }
   }, [tabIdsKey]);
 
-  // Swap the view to the active tab's state (creating it on first open).
+  // Swap the view to this pane's active tab state (creating it on first open).
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
 
-    if (!activeTabId) {
-      currentTabId = null;
-      view.setState(placeholderState());
+    const previousTab = getViewTab(view);
+    if (previousTab) scrollTops.set(previousTab, view.scrollDOM.scrollTop);
+
+    if (!paneTabId) {
+      setViewTab(view, null);
+      view.setState(placeholderState(settingsRef.current, darkRef.current));
       return;
     }
-    const tab = useWorkspace.getState().tabs.find((t) => t.id === activeTabId);
+    const store = useWorkspace.getState();
+    const tab = store.tabs.find((t) => t.id === paneTabId);
     if (!tab) return;
 
-    currentTabId = activeTabId;
-    let state = editorStates.get(activeTabId);
+    setViewTab(view, paneTabId);
+    const currentFind = findRef.current;
+    const searchEffect =
+      currentFind.open && currentFind.options.query
+        ? setSearchQuery.of(currentFind.options)
+        : null;
+
+    let state = editorStates.get(paneTabId);
     // The buffer can change underneath us when a clean tab is reloaded from disk.
     if (state && !tab.dirty && state.doc.toString() !== tab.content) {
       const sel = state.selection.main;
       state = EditorState.create({
         doc: tab.content,
         selection: clampSelection(sel.anchor, sel.head, tab.content.length),
-        extensions: [
-          baseExtensions(),
-          EditorView.updateListener.of(handleUpdate),
-        ],
+        extensions: [baseExtensions(settingsRef.current, darkRef.current)],
       });
-      editorStates.set(activeTabId, state);
+      editorStates.set(paneTabId, state);
     }
     if (!state) {
-      const saved = cursors.get(activeTabId);
+      const saved = cursors.get(paneTabId);
       state = EditorState.create({
         doc: tab.content,
         selection: saved
           ? clampSelection(saved.anchor, saved.head, tab.content.length)
           : undefined,
-        extensions: [
-          baseExtensions(),
-          EditorView.updateListener.of(handleUpdate),
-        ],
+        extensions: [baseExtensions(settingsRef.current, darkRef.current)],
       });
-      editorStates.set(activeTabId, state);
+      editorStates.set(paneTabId, state);
+    }
+
+    // Apply (or clear) the find highlight on the tab we are showing.
+    const cur = state.field(searchField);
+    if (searchEffect) {
+      state = state.update({ effects: searchEffect }).state;
+      editorStates.set(paneTabId, state);
+    } else if (cur.query) {
+      state = state.update({ effects: setSearchQuery.of(EMPTY_SEARCH) }).state;
+      editorStates.set(paneTabId, state);
     }
     view.setState(state);
 
-    const sel = state.selection.main;
-    const line = state.doc.lineAt(sel.head);
-    useWorkspace.getState().setCursorPos(line.number, sel.head - line.from + 1);
+    // Restore the saved scroll offset (again on the next frame once heights are measured).
+    const top = scrollTops.get(paneTabId) ?? 0;
+    const restoreScroll = () => {
+      const el = view.scrollDOM;
+      el.scrollTop = Math.min(top, Math.max(0, el.scrollHeight - el.clientHeight));
+    };
+    restoreScroll();
+    const raf = requestAnimationFrame(restoreScroll);
 
-    if (!languageRequested.has(activeTabId)) {
-      languageRequested.add(activeTabId);
-      const id = activeTabId;
+    const sel = state.selection.main;
+    if (store.activeTabId === paneTabId) {
+      const line = state.doc.lineAt(sel.head);
+      store.setCursorPos(line.number, sel.head - line.from + 1);
+    }
+
+    if (!languageRequested.has(paneTabId)) {
+      languageRequested.add(paneTabId);
+      const id = paneTabId;
       const path = tab.path;
       loadLanguageFor(path)
         .then((language) => {
@@ -216,17 +526,54 @@ export function Editor() {
             effects: languageSlot.reconfigure(language),
           }).state;
           editorStates.set(id, next);
-          if (currentTabId === id && viewRef.current) {
-            viewRef.current.setState(next);
-          }
+          forEachPaneView((live, tabId) => {
+            if (tabId === id && live.state !== next) live.setState(next);
+          });
         })
         .catch(() => {
           // Unknown/unsupported language: stay on plain text.
         });
     }
 
-    view.focus();
-  }, [activeTabId, reloadToken]);
+    if (store.activePane === paneId) view.focus();
+    return () => cancelAnimationFrame(raf);
+  }, [paneTabId, reloadToken]);
 
-  return <div ref={containerRef} className="h-full w-full overflow-hidden" />;
+  const closeFind = () => {
+    setFind((f) => ({ ...f, open: false }));
+    const view = viewRef.current;
+    if (view) view.focus();
+  };
+
+  const wrapperStyle = {
+    "--editor-font": settings.fontFamily,
+    "--editor-font-size": `${settings.fontSize}px`,
+    "--indent-guide": dark ? "#2b3242" : "#d5dbe6",
+    "--search-match-bg": dark ? "rgba(240, 180, 41, 0.22)" : "rgba(240, 180, 41, 0.38)",
+  } as CSSProperties;
+
+  return (
+    <div
+      className="relative h-full min-h-0 w-full flex-1"
+      style={wrapperStyle}
+      onMouseDownCapture={() => {
+        const store = useWorkspace.getState();
+        if (store.activePane !== paneId) store.setActivePane(paneId);
+      }}
+    >
+      <div ref={containerRef} className="h-full w-full overflow-hidden" />
+      {find.open && paneTabId && (
+        <FindBar
+          tabId={paneTabId}
+          replace={find.replace}
+          options={find.options}
+          focusSeq={find.focusSeq}
+          getView={() => getPaneView(paneId)}
+          onChange={(options) => setFind((f) => ({ ...f, options }))}
+          onToggleReplace={() => setFind((f) => ({ ...f, replace: !f.replace }))}
+          onClose={closeFind}
+        />
+      )}
+    </div>
+  );
 }
