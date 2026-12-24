@@ -1,0 +1,426 @@
+import { create } from "zustand";
+
+import {
+  formatError,
+  gitBranches,
+  gitCheckout,
+  gitCommit,
+  gitCommitFiles,
+  gitCreateBranch,
+  gitDeleteBranch,
+  gitDiscard,
+  gitFetch,
+  gitFindRepo,
+  gitIgnorePath,
+  gitLog,
+  gitPull,
+  gitPush,
+  gitRenameBranch,
+  gitStage,
+  gitStatus,
+  gitUnstage,
+  type GitBranch,
+  type GitChange,
+  type GitCommit,
+  type GitDiffMode,
+  type GitRepoStatus,
+} from "../lib/tauri";
+
+export type SidebarMode = "explorer" | "git";
+export type GitView = "changes" | "history";
+
+export interface GitDiffTarget {
+  repo: string;
+  path: string;
+  absPath: string;
+  mode: GitDiffMode;
+  rev?: string;
+  /** Optional extra label shown in the diff header (e.g. commit subject). */
+  title?: string;
+}
+
+export interface GitCommitDetailState {
+  repo: string;
+  commit: GitCommit;
+  files: GitChange[];
+  loading: boolean;
+}
+
+export interface GitNotice {
+  kind: "info" | "error";
+  text: string;
+}
+
+interface GitState {
+  repos: Record<string, GitRepoStatus>;
+  rootRepos: Record<string, string>;
+  activeRepo: string | null;
+  sidebarMode: SidebarMode;
+  gitView: GitView;
+  branchPanelOpen: boolean;
+  diffView: GitDiffTarget | null;
+  commitDetail: GitCommitDetailState | null;
+  logs: Record<string, GitCommit[]>;
+  branches: GitBranch[];
+  branchesRepo: string | null;
+  busy: string | null;
+  notice: GitNotice | null;
+
+  discover: (rootPaths: string[]) => Promise<void>;
+  refresh: (repo?: string) => Promise<void>;
+  refreshForPath: (path: string) => Promise<void>;
+  refreshLog: (repo?: string) => Promise<void>;
+  setActiveRepo: (repo: string) => void;
+  setSidebarMode: (mode: SidebarMode) => void;
+  setGitView: (view: GitView) => void;
+  setBranchPanelOpen: (open: boolean) => void;
+  openBranchPanel: (repo?: string) => void;
+  openDiff: (target: GitDiffTarget) => void;
+  closeDiff: () => void;
+  openCommitDetail: (repo: string, commit: GitCommit) => Promise<void>;
+  closeCommitDetail: () => void;
+  loadBranches: (repo: string) => Promise<void>;
+  stage: (repo: string, paths: string[]) => Promise<boolean>;
+  unstage: (repo: string, paths: string[]) => Promise<boolean>;
+  discard: (repo: string, paths: string[]) => Promise<boolean>;
+  ignorePath: (repo: string, relPath: string) => Promise<boolean>;
+  commit: (repo: string, message: string, amend: boolean) => Promise<boolean>;
+  checkout: (repo: string, name: string, dirtyMode?: "carry" | "stash") => Promise<boolean>;
+  createBranch: (repo: string, name: string) => Promise<boolean>;
+  renameBranch: (repo: string, oldName: string, newName: string) => Promise<boolean>;
+  deleteBranch: (repo: string, name: string, force: boolean) => Promise<boolean>;
+  fetch: (repo: string) => Promise<boolean>;
+  pull: (repo: string) => Promise<boolean>;
+  push: (repo: string) => Promise<boolean>;
+  clearNotice: () => void;
+}
+
+/** Normalise paths for prefix comparison (Windows case-insensitive). */
+function normPath(path: string): string {
+  return path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+/** Find the repository containing `path` (longest matching root wins). */
+export function repoForPath(repos: Record<string, GitRepoStatus>, path: string | null | undefined): string | null {
+  if (!path) return null;
+  const target = normPath(path);
+  let best: string | null = null;
+  let bestLen = -1;
+  for (const root of Object.keys(repos)) {
+    const r = normPath(root);
+    if ((target === r || target.startsWith(r + "/")) && r.length > bestLen) {
+      best = root;
+      bestLen = r.length;
+    }
+  }
+  return best;
+}
+
+export function baseName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() || path;
+}
+
+export function dirName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.length > 1 ? parts.slice(0, -1).join("/") : "";
+}
+
+let noticeTimer: number | undefined;
+function setNotice(set: (partial: Partial<GitState>) => void, notice: GitNotice) {
+  set({ notice });
+  if (noticeTimer) window.clearTimeout(noticeTimer);
+  if (notice.kind === "info") {
+    noticeTimer = window.setTimeout(() => set({ notice: null }), 4000);
+  }
+}
+
+export const useGit = create<GitState>((set, get) => {
+  const op = async (label: string, fn: () => Promise<string | void>): Promise<boolean> => {
+    set({ busy: label });
+    try {
+      const msg = await fn();
+      if (typeof msg === "string" && msg) {
+        setNotice(set, { kind: "info", text: msg });
+      }
+      return true;
+    } catch (err) {
+      setNotice(set, { kind: "error", text: formatError(err) });
+      return false;
+    } finally {
+      set({ busy: null });
+    }
+  };
+
+  const refreshRepo = async (repo: string) => {
+    try {
+      const status = await gitStatus(repo);
+      set((s) => ({
+        repos: { ...s.repos, [repo]: status },
+        activeRepo: s.activeRepo ?? repo,
+      }));
+    } catch (err) {
+      setNotice(set, { kind: "error", text: formatError(err) });
+    }
+  };
+
+  return {
+    repos: {},
+    rootRepos: {},
+    activeRepo: null,
+    sidebarMode: "explorer",
+    gitView: "changes",
+    branchPanelOpen: false,
+    diffView: null,
+    commitDetail: null,
+    logs: {},
+    branches: [],
+    branchesRepo: null,
+    busy: null,
+    notice: null,
+
+    async discover(rootPaths) {
+      const pairs: [string, string][] = [];
+      await Promise.all(
+        rootPaths.map(async (root) => {
+          try {
+            const repo = await gitFindRepo(root);
+            if (repo) pairs.push([root, repo]);
+          } catch {
+            // Not a repository or git unavailable: silently skip.
+          }
+        }),
+      );
+      const rootRepos: Record<string, string> = {};
+      for (const [root, repo] of pairs) rootRepos[root] = repo;
+      const uniqueRepos = [...new Set(pairs.map(([, repo]) => repo))];
+      const repos: Record<string, GitRepoStatus> = {};
+      await Promise.all(
+        uniqueRepos.map(async (repo) => {
+          try {
+            repos[repo] = await gitStatus(repo);
+          } catch {
+            // Repository vanished or git failed; leave it out.
+          }
+        }),
+      );
+      const prev = get();
+      const activeRepo =
+        prev.activeRepo && repos[prev.activeRepo]
+          ? prev.activeRepo
+          : (uniqueRepos.find((r) => repos[r]) ?? null);
+      set({ rootRepos, repos, activeRepo });
+      if (activeRepo) void get().refreshLog(activeRepo);
+    },
+
+    async refresh(repo) {
+      const state = get();
+      const targets = repo ? [repo] : Object.keys(state.repos);
+      await Promise.all(targets.map((r) => refreshRepo(r)));
+    },
+
+    async refreshForPath(path) {
+      const state = get();
+      let repo = repoForPath(state.repos, path);
+      if (!repo) {
+        // The file may belong to a root that became a repo after discovery.
+        try {
+          repo = await gitFindRepo(path);
+        } catch {
+          repo = null;
+        }
+        if (!repo) return;
+        set({ activeRepo: repo });
+        await refreshRepo(repo);
+        return;
+      }
+      set((s) => ({ activeRepo: repo ?? s.activeRepo }));
+      await refreshRepo(repo);
+    },
+
+    async refreshLog(repo) {
+      const target = repo ?? get().activeRepo;
+      if (!target) return;
+      try {
+        const commits = await gitLog(target);
+        set((s) => ({ logs: { ...s.logs, [target]: commits } }));
+      } catch {
+        // History unavailable (unborn branch, etc.).
+        set((s) => ({ logs: { ...s.logs, [target]: [] } }));
+      }
+    },
+
+    setActiveRepo(repo) {
+      set({ activeRepo: repo });
+      if (!get().logs[repo]) void get().refreshLog(repo);
+    },
+
+    setSidebarMode(mode) {
+      set({ sidebarMode: mode });
+    },
+
+    setGitView(view) {
+      set({ gitView: view });
+      if (view === "history") {
+        const repo = get().activeRepo;
+        if (repo) void get().refreshLog(repo);
+      }
+    },
+
+    setBranchPanelOpen(open) {
+      set({ branchPanelOpen: open });
+    },
+
+    openBranchPanel(repo) {
+      const target = repo ?? get().activeRepo;
+      set({ branchPanelOpen: true });
+      if (target) void get().loadBranches(target);
+    },
+
+    openDiff(target) {
+      set({ diffView: target });
+    },
+
+    closeDiff() {
+      set({ diffView: null });
+    },
+
+    async openCommitDetail(repo, commit) {
+      set({ commitDetail: { repo, commit, files: [], loading: true } });
+      try {
+        const files = await gitCommitFiles(repo, commit.hash);
+        const current = get().commitDetail;
+        if (current && current.commit.hash === commit.hash && current.repo === repo) {
+          set({ commitDetail: { ...current, files, loading: false } });
+        }
+      } catch (err) {
+        setNotice(set, { kind: "error", text: formatError(err) });
+        const current = get().commitDetail;
+        if (current && current.commit.hash === commit.hash) {
+          set({ commitDetail: { ...current, loading: false } });
+        }
+      }
+    },
+
+    closeCommitDetail() {
+      set({ commitDetail: null });
+    },
+
+    async loadBranches(repo) {
+      try {
+        const branches = await gitBranches(repo);
+        set({ branches, branchesRepo: repo });
+      } catch (err) {
+        set({ branches: [], branchesRepo: repo });
+        setNotice(set, { kind: "error", text: formatError(err) });
+      }
+    },
+
+    async stage(repo, paths) {
+      if (paths.length === 0) return true;
+      return op("暂存", async () => {
+        await gitStage(repo, paths);
+        await refreshRepo(repo);
+      });
+    },
+
+    async unstage(repo, paths) {
+      if (paths.length === 0) return true;
+      return op("取消暂存", async () => {
+        await gitUnstage(repo, paths);
+        await refreshRepo(repo);
+      });
+    },
+
+    async discard(repo, paths) {
+      if (paths.length === 0) return true;
+      return op("丢弃更改", async () => {
+        await gitDiscard(repo, paths);
+        await refreshRepo(repo);
+        return "已丢弃更改";
+      });
+    },
+
+    async ignorePath(repo, relPath) {
+      return op("忽略文件", async () => {
+        await gitIgnorePath(repo, relPath);
+        await refreshRepo(repo);
+        return `已加入 .gitignore：${relPath}`;
+      });
+    },
+
+    async commit(repo, message, amend) {
+      return op("提交", async () => {
+        const out = await gitCommit(repo, message, amend);
+        await Promise.all([refreshRepo(repo), get().refreshLog(repo)]);
+        const first = out.split("\n").find((l) => l.trim().length > 0)?.trim();
+        return first ? `已提交：${first}` : "提交成功";
+      });
+    },
+
+    async checkout(repo, name, dirtyMode) {
+      return op("切换分支", async () => {
+        const msg = await gitCheckout(repo, name, dirtyMode);
+        await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().refreshLog(repo)]);
+        return msg;
+      });
+    },
+
+    async createBranch(repo, name) {
+      return op("新建分支", async () => {
+        const msg = await gitCreateBranch(repo, name);
+        await Promise.all([refreshRepo(repo), get().loadBranches(repo)]);
+        return msg;
+      });
+    },
+
+    async renameBranch(repo, oldName, newName) {
+      return op("重命名分支", async () => {
+        const msg = await gitRenameBranch(repo, oldName, newName);
+        await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().refreshLog(repo)]);
+        return msg;
+      });
+    },
+
+    async deleteBranch(repo, name, force) {
+      return op("删除分支", async () => {
+        const msg = await gitDeleteBranch(repo, name, force);
+        await Promise.all([get().loadBranches(repo), get().refreshLog(repo)]);
+        return msg;
+      });
+    },
+
+    async fetch(repo) {
+      return op("抓取中", async () => {
+        const msg = await gitFetch(repo);
+        await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().refreshLog(repo)]);
+        return msg;
+      });
+    },
+
+    async pull(repo) {
+      return op("拉取中", async () => {
+        try {
+          const msg = await gitPull(repo);
+          await Promise.all([refreshRepo(repo), get().refreshLog(repo), get().loadBranches(repo)]);
+          return msg;
+        } catch (err) {
+          // Even a failed pull (e.g. merge conflicts) changes the worktree: refresh so conflicts are listed.
+          await Promise.all([refreshRepo(repo), get().refreshLog(repo), get().loadBranches(repo)]);
+          throw err;
+        }
+      });
+    },
+
+    async push(repo) {
+      return op("推送中", async () => {
+        const msg = await gitPush(repo);
+        await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().refreshLog(repo)]);
+        return msg;
+      });
+    },
+
+    clearNotice() {
+      set({ notice: null });
+    },
+  };
+});

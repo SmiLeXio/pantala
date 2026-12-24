@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import { pickRootColor } from "../lib/colors";
+import { useGit } from "./git";
 import { cursors, type CursorPos } from "../lib/cursors";
 import {
   editorStates,
@@ -248,7 +249,16 @@ function hasTrailingWhitespace(content: string): boolean {
 let statusTimer: number | undefined;
 let persistTimer: number | undefined;
 let settingsWriteTimer: number | undefined;
+let gitRefreshTimer: number | undefined;
 const autoSaveTimers = new Map<string, number>();
+
+function scheduleGitRefresh(delay = 250): void {
+  if (gitRefreshTimer) window.clearTimeout(gitRefreshTimer);
+  gitRefreshTimer = window.setTimeout(() => {
+    gitRefreshTimer = undefined;
+    if (Object.keys(useGit.getState().repos).length > 0) void useGit.getState().refresh();
+  }, delay);
+}
 
 function clearAutoSaveTimer(tabId: string): void {
   const timer = autoSaveTimers.get(tabId);
@@ -291,6 +301,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       cursor: cursorForTab(id),
     });
     get().persist();
+    void useGit.getState().refreshForPath(tab.path);
   };
 
   const scheduleAutoSave = (tabId: string) => {
@@ -336,6 +347,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     async init() {
       await get().loadSettingsFromDisk();
       await get().restoreSession();
+      await useGit.getState().discover(get().roots.map((r) => r.path));
     },
 
     async loadSettingsFromDisk() {
@@ -598,6 +610,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         await get().syncWatchers();
       }
       get().persist();
+      await useGit.getState().discover(get().roots.map((r) => r.path));
     },
 
     removeRoot: async (path) => {
@@ -623,6 +636,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       });
       await get().syncWatchers();
       get().persist();
+      await useGit.getState().discover(get().roots.map((r) => r.path));
     },
 
     // -----------------------------------------------------------------------
@@ -775,7 +789,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           };
         });
         if (dupId) focusTab(dupId);
-        else if (createdId) get().persist();
+        else if (createdId) {
+          get().persist();
+          void useGit.getState().refreshForPath(path);
+        }
       } catch (err) {
         get().setStatus({ kind: "error", text: formatError(err) });
       }
@@ -963,6 +980,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           get().setStatus({ kind: "info", text: `已保存 ${tab.name}` });
         }
         get().persist();
+        void useGit.getState().refreshForPath(tab.path);
       } catch (err) {
         get().setStatus({ kind: "error", text: formatError(err) });
       }
@@ -1053,6 +1071,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         if (tab) void get().syncTabFromDisk(tab.id, p);
       }
       await Promise.all([...dirsToRefresh].map((dir) => get().refreshDir(dir, true)));
+      scheduleGitRefresh();
     },
 
     syncTabFromDisk: async (tabId, diskPath) => {
@@ -1139,6 +1158,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         await get().syncWatchers();
         await get().openFile(newPath);
         get().persist();
+        scheduleGitRefresh(60);
       } catch (err) {
         get().setStatus({ kind: "error", text: formatError(err) });
         throw err;
@@ -1155,6 +1175,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         await get().loadDir(newPath);
         await get().syncWatchers();
         get().persist();
+        scheduleGitRefresh(60);
       } catch (err) {
         get().setStatus({ kind: "error", text: formatError(err) });
         throw err;
@@ -1211,6 +1232,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         await get().refreshDir(parent, true);
         get().setStatus({ kind: "info", text: `已重命名为 ${newName}` });
         get().persist();
+        scheduleGitRefresh(60);
       } catch (err) {
         get().setStatus({ kind: "error", text: formatError(err) });
         throw err;
@@ -1243,6 +1265,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         await get().refreshDir(parent, true);
         get().setStatus({ kind: "info", text: `已移到回收站：${baseName(path)}` });
         get().persist();
+        scheduleGitRefresh(60);
       } catch (err) {
         get().setStatus({ kind: "error", text: formatError(err) });
         throw err;

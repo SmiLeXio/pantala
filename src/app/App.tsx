@@ -5,6 +5,10 @@ import { CommandPalette } from "../components/CommandPalette";
 import { Editor } from "../components/editor/Editor";
 import { TabBar } from "../components/editor/TabBar";
 import { Sidebar } from "../components/explorer/Sidebar";
+import { BranchPanel } from "../components/git/BranchPanel";
+import { CommitDetail } from "../components/git/CommitDetail";
+import { DiffView } from "../components/git/DiffView";
+import { GitSidebar } from "../components/git/GitSidebar";
 import { GotoLine } from "../components/GotoLine";
 import { PendingCloseDialog } from "../components/PendingCloseDialog";
 import { QuickOpen } from "../components/QuickOpen";
@@ -12,6 +16,7 @@ import { SettingsPanel } from "../components/SettingsPanel";
 import { StatusBar } from "../components/StatusBar";
 import type { PaneId } from "../lib/editorStates";
 import { applyDocumentTheme, useResolvedDark } from "../lib/theme";
+import { repoForPath, useGit } from "../stores/git";
 import { useWorkspace, type FsChange } from "../stores/workspace";
 
 interface FsChangePayload {
@@ -79,6 +84,11 @@ export default function App() {
   const gotoOpen = useWorkspace((s) => s.gotoOpen);
   const sidebarVisible = useWorkspace((s) => s.sidebarVisible);
   const splitOpen = useWorkspace((s) => s.splitOpen);
+  const sidebarMode = useGit((s) => s.sidebarMode);
+  const activeTabPath = useWorkspace(
+    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.path ?? null,
+  );
+  const repoKeys = useGit((s) => Object.keys(s.repos).join("\n"));
   const theme = useWorkspace((s) => s.settings.theme);
   const dark = useResolvedDark(theme);
   const title = useWorkspace((s) => {
@@ -95,6 +105,22 @@ export default function App() {
   useEffect(() => {
     applyDocumentTheme(dark);
   }, [dark]);
+
+  // Keep the active repository in sync with the focused file, where possible.
+  useEffect(() => {
+    if (!activeTabPath) return;
+    const repo = repoForPath(useGit.getState().repos, activeTabPath);
+    if (repo && useGit.getState().activeRepo !== repo) useGit.getState().setActiveRepo(repo);
+  }, [activeTabPath, repoKeys]);
+
+  // Surface git notices in the bottom status bar as well.
+  useEffect(() => {
+    return useGit.subscribe((state, prev) => {
+      if (state.notice && state.notice !== prev.notice) {
+        useWorkspace.getState().setStatus(state.notice);
+      }
+    });
+  }, []);
 
   // Subscribe to filesystem watcher events from Rust.
   useEffect(() => {
@@ -181,8 +207,8 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-bg text-[13px] text-ink select-none">
       <div className="flex min-h-0 flex-1">
-        {sidebarVisible && <Sidebar />}
-        <main className="flex min-w-0 flex-1">
+        {sidebarVisible && (sidebarMode === "git" ? <GitSidebar /> : <Sidebar />)}
+        <main className="relative flex min-w-0 flex-1">
           <EditorPane paneId="main" />
           {splitOpen && (
             <>
@@ -190,6 +216,7 @@ export default function App() {
               <EditorPane paneId="side" />
             </>
           )}
+          <DiffView />
         </main>
       </div>
       <StatusBar />
@@ -198,6 +225,8 @@ export default function App() {
       {settingsOpen && <SettingsPanel />}
       {gotoOpen && <GotoLine />}
       <PendingCloseDialog />
+      <BranchPanel />
+      <CommitDetail />
     </div>
   );
 }

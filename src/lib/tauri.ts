@@ -99,3 +99,105 @@ export function formatError(err: unknown): string {
 export async function copyText(text: string): Promise<void> {
   await invoke<void>("copy_to_clipboard", { text });
 }
+
+// ---------------------------------------------------------------------------
+// Git (system git CLI through Rust)
+// ---------------------------------------------------------------------------
+
+export interface GitChange {
+  path: string;
+  absPath: string;
+  status: string;
+}
+
+export interface GitRepoStatus {
+  root: string;
+  branch: string;
+  detached: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  staged: GitChange[];
+  unstaged: GitChange[];
+  untracked: GitChange[];
+  conflicted: GitChange[];
+}
+
+export interface GitBranch {
+  name: string;
+  shortHash: string;
+  current: boolean;
+  upstream: string | null;
+  subject: string;
+  remote: boolean;
+  localName: string | null;
+}
+
+export interface GitCommit {
+  hash: string;
+  shortHash: string;
+  author: string;
+  email: string;
+  date: string;
+  parents: string[];
+  refs: string[];
+  subject: string;
+}
+
+export interface GitFilePair {
+  old: string;
+  new: string;
+  oldLabel: string;
+  newLabel: string;
+}
+
+export type GitDiffMode = "staged" | "unstaged" | "untracked" | "conflict" | "commit";
+
+export const gitFindRepo = (path: string) => invoke<string | null>("git_find_repo", { path });
+
+export const gitStatus = (repo: string) => invoke<GitRepoStatus>("git_status", { repo });
+
+export const gitBranches = (repo: string) => invoke<GitBranch[]>("git_branches", { repo });
+
+export const gitCheckout = (repo: string, name: string, dirtyMode?: "carry" | "stash") =>
+  invoke<string>("git_checkout", { repo, name, dirtyMode: dirtyMode ?? null });
+
+export const gitCreateBranch = (repo: string, name: string) =>
+  invoke<string>("git_create_branch", { repo, name });
+
+export const gitRenameBranch = (repo: string, oldName: string, newName: string) =>
+  invoke<string>("git_rename_branch", { repo, oldName, newName });
+
+export const gitDeleteBranch = (repo: string, name: string, force = false) =>
+  invoke<string>("git_delete_branch", { repo, name, force });
+
+export const gitStage = (repo: string, paths: string[]) => invoke<void>("git_stage", { repo, paths });
+
+export const gitUnstage = (repo: string, paths: string[]) =>
+  invoke<void>("git_unstage", { repo, paths });
+
+export const gitDiscard = (repo: string, paths: string[]) =>
+  invoke<void>("git_discard", { repo, paths });
+
+export const gitIgnorePath = (repo: string, relPath: string) =>
+  invoke<void>("git_ignore_path", { repo, relPath });
+
+export const gitCommit = (repo: string, message: string, amend: boolean) =>
+  invoke<string>("git_commit", { repo, message, amend });
+
+export const gitCommitFiles = (repo: string, hash: string) =>
+  invoke<GitChange[]>("git_commit_files", { repo, hash });
+
+export const gitLog = (repo: string, limit = 60) => invoke<GitCommit[]>("git_log", { repo, limit });
+
+export const gitDiff = (repo: string, path: string, mode: GitDiffMode, rev?: string) =>
+  invoke<string>("git_diff", { repo, path, mode, rev: rev ?? null });
+
+export const gitFilePair = (repo: string, path: string, mode: GitDiffMode, rev?: string) =>
+  invoke<GitFilePair>("git_file_pair", { repo, path, mode, rev: rev ?? null });
+
+export const gitFetch = (repo: string) => invoke<string>("git_fetch", { repo });
+
+export const gitPull = (repo: string) => invoke<string>("git_pull", { repo });
+
+export const gitPush = (repo: string) => invoke<string>("git_push", { repo });

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { fuzzyMatch } from "../../lib/fuzzy";
 import { copyText, formatError, revealInExplorer, type DirEntry } from "../../lib/tauri";
+import { useGit } from "../../stores/git";
 import { useWorkspace, type RootFolder } from "../../stores/workspace";
 import { VirtualTree, type RowTarget } from "./VirtualTree";
 
@@ -342,6 +343,20 @@ export function Sidebar() {
           资源管理器
         </span>
         <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            aria-label="切换到源代码管理"
+            title="源代码管理"
+            onClick={() => useGit.getState().setSidebarMode("git")}
+            className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
+          >
+            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4">
+              <circle cx="4.5" cy="3.5" r="1.5" />
+              <circle cx="4.5" cy="12.5" r="1.5" />
+              <circle cx="11.5" cy="6" r="1.5" />
+              <path d="M4.5 5v6M6 6h2.5a3 3 0 0 0 3-3" />
+            </svg>
+          </button>
           <button
             type="button"
             onClick={() => void addRootDialog()}

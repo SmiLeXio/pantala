@@ -96,3 +96,162 @@ body {
   );
   background-repeat: no-repeat;
 }
+
+/* ------------------------------------------------------------------------- */
+/* Git diff viewer                                                           */
+/* ------------------------------------------------------------------------- */
+
+.diff-add {
+  background-color: rgba(46, 160, 67, 0.16);
+}
+.diff-del {
+  background-color: rgba(248, 81, 73, 0.16);
+}
+.diff-hunk-header {
+  background-color: rgba(56, 139, 253, 0.12);
+  color: #79c0ff;
+}
+:root[data-theme="light"] .diff-add {
+  background-color: rgba(46, 160, 67, 0.14);
+}
+:root[data-theme="light"] .diff-del {
+  background-color: rgba(248, 81, 73, 0.12);
+}
+:root[data-theme="light"] .diff-hunk-header {
+  background-color: rgba(56, 139, 253, 0.1);
+  color: #0550ae;
+}
+
+/* Syntax highlighting tokens used by read-only diff views (lezer classHighlighter) */
+.tok-keyword,
+.tok-modifier,
+.tok-operatorKeyword,
+.tok-controlKeyword {
+  color: #c792ea;
+}
+.tok-string,
+.tok-string2,
+.tok-regexp,
+.tok-escape {
+  color: #c3e88d;
+}
+.tok-comment {
+  color: #6a737d;
+  font-style: italic;
+}
+.tok-number,
+.tok-atom,
+.tok-bool,
+.tok-null {
+  color: #f78c6c;
+}
+.tok-variableName {
+  color: #d7dae0;
+}
+.tok-definition,
+.tok-local,
+.tok-self {
+  color: #82aaff;
+}
+.tok-propertyName {
+  color: #80cbc4;
+}
+.tok-typeName,
+.tok-className,
+.tok-namespace,
+.tok-labelName {
+  color: #ffcb6b;
+}
+.tok-operator,
+.tok-unit {
+  color: #89ddff;
+}
+.tok-meta,
+.tok-angleBracket,
+.tok-tagName {
+  color: #f07178;
+}
+.tok-attributeName {
+  color: #ffcb6b;
+}
+.tok-brace,
+.tok-paren,
+.tok-squareBracket {
+  color: #8b93a3;
+}
+.tok-link,
+.tok-url {
+  color: #89ddff;
+  text-decoration: underline;
+}
+.tok-heading {
+  color: #82aaff;
+  font-weight: 600;
+}
+.tok-strong {
+  font-weight: 600;
+}
+.tok-emphasis {
+  font-style: italic;
+}
+.tok-invalid {
+  color: #ff5370;
+}
+:root[data-theme="light"] .tok-keyword,
+:root[data-theme="light"] .tok-modifier,
+:root[data-theme="light"] .tok-operatorKeyword,
+:root[data-theme="light"] .tok-controlKeyword {
+  color: #a626a4;
+}
+:root[data-theme="light"] .tok-string,
+:root[data-theme="light"] .tok-string2,
+:root[data-theme="light"] .tok-regexp,
+:root[data-theme="light"] .tok-escape {
+  color: #50a14f;
+}
+:root[data-theme="light"] .tok-comment {
+  color: #a0a1a7;
+}
+:root[data-theme="light"] .tok-number,
+:root[data-theme="light"] .tok-atom,
+:root[data-theme="light"] .tok-bool,
+:root[data-theme="light"] .tok-null {
+  color: #986801;
+}
+:root[data-theme="light"] .tok-variableName {
+  color: #383a42;
+}
+:root[data-theme="light"] .tok-definition,
+:root[data-theme="light"] .tok-local,
+:root[data-theme="light"] .tok-self {
+  color: #4078f2;
+}
+:root[data-theme="light"] .tok-propertyName {
+  color: #0184bc;
+}
+:root[data-theme="light"] .tok-typeName,
+:root[data-theme="light"] .tok-className,
+:root[data-theme="light"] .tok-namespace,
+:root[data-theme="light"] .tok-labelName,
+:root[data-theme="light"] .tok-attributeName {
+  color: #c18401;
+}
+:root[data-theme="light"] .tok-operator,
+:root[data-theme="light"] .tok-unit {
+  color: #0184bc;
+}
+:root[data-theme="light"] .tok-meta,
+:root[data-theme="light"] .tok-angleBracket,
+:root[data-theme="light"] .tok-tagName {
+  color: #e45649;
+}
+:root[data-theme="light"] .tok-brace,
+:root[data-theme="light"] .tok-paren,
+:root[data-theme="light"] .tok-squareBracket {
+  color: #5f6b7d;
+}
+:root[data-theme="light"] .tok-link,
+:root[data-theme="light"] .tok-url,
+:root[data-theme="light"] .tok-heading {
+  color: #4078f2;
+}

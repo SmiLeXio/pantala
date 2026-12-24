@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { fuzzyMatch } from "../lib/fuzzy";
+import { repoForPath, useGit } from "../stores/git";
 import { useWorkspace } from "../stores/workspace";
 
 interface Command {
@@ -163,6 +164,92 @@ export function CommandPalette() {
         run: () => {
           close();
           void s().updateSettings({ showHidden: !s().settings.showHidden });
+        },
+      },
+      {
+        id: "git-sidebar",
+        title: "Git: 打开源代码管理",
+        run: () => {
+          close();
+          const st = s();
+          if (!st.sidebarVisible) st.toggleSidebar();
+          useGit.getState().setSidebarMode("git");
+          useGit.getState().setGitView("changes");
+        },
+      },
+      {
+        id: "git-branches",
+        title: "Git: 切换分支…",
+        run: () => {
+          close();
+          const wst = s();
+          if (!wst.sidebarVisible) wst.toggleSidebar();
+          const git = useGit.getState();
+          git.setSidebarMode("git");
+          const tab = wst.tabs.find((t) => t.id === wst.activeTabId);
+          const repo = repoForPath(git.repos, tab?.path) ?? git.activeRepo;
+          if (repo) git.openBranchPanel(repo);
+        },
+      },
+      {
+        id: "git-history",
+        title: "Git: 查看提交历史",
+        run: () => {
+          close();
+          const wst = s();
+          if (!wst.sidebarVisible) wst.toggleSidebar();
+          const git = useGit.getState();
+          git.setSidebarMode("git");
+          git.setGitView("history");
+        },
+      },
+      {
+        id: "git-refresh",
+        title: "Git: 刷新状态",
+        run: () => {
+          close();
+          const git = useGit.getState();
+          const wst = s();
+          const tab = wst.tabs.find((t) => t.id === wst.activeTabId);
+          const repo = repoForPath(git.repos, tab?.path) ?? git.activeRepo;
+          if (repo) void git.refresh(repo);
+          else void git.discover(wst.roots.map((r) => r.path));
+        },
+      },
+      {
+        id: "git-fetch",
+        title: "Git: 抓取 (fetch)",
+        run: () => {
+          close();
+          const git = useGit.getState();
+          const wst = s();
+          const tab = wst.tabs.find((t) => t.id === wst.activeTabId);
+          const repo = repoForPath(git.repos, tab?.path) ?? git.activeRepo;
+          if (repo) void git.fetch(repo);
+        },
+      },
+      {
+        id: "git-pull",
+        title: "Git: 拉取 (pull)",
+        run: () => {
+          close();
+          const git = useGit.getState();
+          const wst = s();
+          const tab = wst.tabs.find((t) => t.id === wst.activeTabId);
+          const repo = repoForPath(git.repos, tab?.path) ?? git.activeRepo;
+          if (repo) void git.pull(repo);
+        },
+      },
+      {
+        id: "git-push",
+        title: "Git: 推送 (push)",
+        run: () => {
+          close();
+          const git = useGit.getState();
+          const wst = s();
+          const tab = wst.tabs.find((t) => t.id === wst.activeTabId);
+          const repo = repoForPath(git.repos, tab?.path) ?? git.activeRepo;
+          if (repo) void git.push(repo);
         },
       },
       {
