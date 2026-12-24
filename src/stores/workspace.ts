@@ -1046,7 +1046,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     // External filesystem changes (from the Rust watcher)
     // -----------------------------------------------------------------------
 
-    handleFsChanges: async (changes) => {
+    handleFsChanges: async (rawChanges) => {
+      // `.git` metadata changes constantly during Git operations; ignore them so
+      // indexing/staging does not trigger a watch → git status feedback loop.
+      const changes = rawChanges.filter(
+        (change) => !change.path.split(/[\\/]/).some((segment) => segment === ".git"),
+      );
       if (changes.length === 0) return;
       const dirsToRefresh = new Set<string>();
       const tabPaths = new Map<string, string>(); // normalized path -> actual changed path

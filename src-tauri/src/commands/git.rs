@@ -4,8 +4,9 @@
 //! remote operations. Every command is asynchronous from the frontend's point of
 //! view and returns plain, serializable data.
 
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
@@ -131,6 +132,57 @@ fn run_raw(dir: &str, args: &[&str]) -> Result<GitOutput, AppError> {
         message: "无法运行 git，请确认已安装 Git 并加入 PATH".to_string(),
         detail: Some(e.to_string()),
     })?;
+    Ok(GitOutput {
+        ok: output.status.success(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
+}
+
+fn run_git_with_stdin(dir: &str, args: &[&str], stdin_text: &str) -> Result<GitOutput, AppError> {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
+        .arg("-c")
+        .arg("core.quotepath=false")
+        .arg("-c")
+        .arg("color.ui=false")
+        .arg("-c")
+        .arg("core.pager=cat")
+        .arg("-c")
+        .arg("status.renames=false")
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_MERGE_AUTOEDIT", "no")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().map_err(|e| AppError {
+        code: "git.unavailable".to_string(),
+        message: "无法运行 git，请确认已安装 Git 并加入 PATH".to_string(),
+        detail: Some(e.to_string()),
+    })?;
+    let mut stdin = child.stdin.take().ok_or_else(|| AppError {
+        code: "git.failed".to_string(),
+        message: "无法写入 git 补丁".to_string(),
+        detail: None,
+    })?;
+    let payload = stdin_text.as_bytes().to_vec();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&payload);
+        let _ = stdin.flush();
+    });
+    let output = child.wait_with_output().map_err(|e| AppError {
+        code: "git.failed".to_string(),
+        message: "等待 git 执行失败".to_string(),
+        detail: Some(e.to_string()),
+    })?;
+    let _ = writer.join();
     Ok(GitOutput {
         ok: output.status.success(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -551,6 +603,42 @@ pub async fn git_delete_branch(repo: String, name: String, force: bool) -> Resul
     let flag = if force { "-D" } else { "-d" };
     git_ok(&repo, &["branch", flag, &name], "删除分支")?;
     Ok(format!("已删除分支 {}", name))
+}
+
+/// Apply (or reverse-apply) a unified diff patch — typically a single hunk — to the
+/// index (`cached`) or to the working tree. Used by hunk-level staging/discarding.
+#[tauri::command]
+pub async fn git_apply_patch(
+    repo: String,
+    patch: String,
+    cached: bool,
+    reverse: bool,
+) -> Result<(), AppError> {
+    if patch.trim().is_empty() {
+        return Err(AppError {
+            code: "git.apply".to_string(),
+            message: "补丁内容为空".to_string(),
+            detail: None,
+        });
+    }
+    let mut args: Vec<&str> = vec!["apply", "--recount", "--whitespace=nowarn"];
+    if cached {
+        args.push("--cached");
+    }
+    if reverse {
+        args.push("--reverse");
+    }
+    args.push("-");
+    let out = run_git_with_stdin(&repo, &args, &patch)?;
+    if !out.ok {
+        let detail = if out.stderr.trim().is_empty() {
+            &out.stdout
+        } else {
+            &out.stderr
+        };
+        return Err(git_error("应用补丁", detail));
+    }
+    Ok(())
 }
 
 #[tauri::command]

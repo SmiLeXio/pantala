@@ -16,11 +16,15 @@ export interface DiffHunk {
   newStart: number;
   newLines: number;
   lines: DiffLine[];
+  /** Original hunk text (header + lines, including "\\ No newline" markers). */
+  raw: string;
 }
 
 export interface ParsedPatch {
   /** File header lines (`diff --git`, `---`, `+++`, mode lines...) before the first hunk. */
   header: string[];
+  /** The header lines joined back into patch text. */
+  rawHeader: string;
   hunks: DiffHunk[];
   binary: boolean;
 }
@@ -40,17 +44,13 @@ export function parsePatch(patch: string): ParsedPatch {
     if (line.endsWith("\r")) line = line.slice(0, -1);
     if (line.startsWith("Binary files ") || line.startsWith("GIT binary patch")) {
       binary = true;
+      current = null;
       continue;
     }
-    // A hunk ends once the declared line counts have been consumed (or on a new header).
-    if (current) {
-      const remaining = current.lines.length;
-      const expected = current.oldLines + current.newLines;
-      if (line.startsWith("diff --git ") || (remaining >= expected && !line.startsWith("\\"))) {
-        current = null;
-      } else if (line.startsWith("\\")) {
-        continue;
-      }
+    // "No newline at end of file" markers belong to the current hunk's raw text.
+    if (current && line.startsWith("\\")) {
+      current.raw += `${line}\n`;
+      continue;
     }
     const hunkMatch = HUNK_RE.exec(line);
     if (hunkMatch) {
@@ -65,10 +65,16 @@ export function parsePatch(patch: string): ParsedPatch {
         newStart,
         newLines,
         lines: [],
+        raw: `${line}\n`,
       };
       hunks.push(current);
       oldNo = oldStart;
       newNo = newStart;
+      continue;
+    }
+    if (line.startsWith("diff --git ")) {
+      current = null;
+      header.push(line);
       continue;
     }
     if (!current) {
@@ -76,16 +82,33 @@ export function parsePatch(patch: string): ParsedPatch {
       continue;
     }
     if (line.startsWith("+")) {
+      current.raw += `${line}\n`;
       current.lines.push({ kind: "add", text: line.slice(1), oldNo: null, newNo: newNo++ });
     } else if (line.startsWith("-")) {
+      current.raw += `${line}\n`;
       current.lines.push({ kind: "del", text: line.slice(1), oldNo: oldNo++, newNo: null });
     } else if (line.startsWith(" ")) {
+      current.raw += `${line}\n`;
       current.lines.push({ kind: "context", text: line.slice(1), oldNo: oldNo++, newNo: newNo++ });
     } else if (line === "") {
       // Trailing empty line after the patch: ignore.
+    } else {
+      current = null;
     }
   }
-  return { header, hunks, binary };
+  return {
+    header,
+    rawHeader: header.length > 0 ? `${header.join("\n")}\n` : "",
+    hunks,
+    binary,
+  };
+}
+
+/** Build a patch containing only the selected hunk, suitable for `git apply`. */
+export function buildHunkPatch(parsed: ParsedPatch, hunkIndex: number): string {
+  const hunk = parsed.hunks[hunkIndex];
+  if (!hunk) return "";
+  return `${parsed.rawHeader}${hunk.raw}`;
 }
 
 export interface SplitRow {

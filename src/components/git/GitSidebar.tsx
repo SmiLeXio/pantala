@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { computeGraph, graphColor, type GraphRow } from "../../lib/gitGraph";
 import { repoForPath, useGit, type GitView } from "../../stores/git";
+import { useSearch } from "../../stores/search";
 import { useWorkspace } from "../../stores/workspace";
 import type { GitChange, GitRepoStatus } from "../../lib/tauri";
 
@@ -103,7 +104,14 @@ function GraphCell({ row, maxLanes }: { row: GraphRow; maxLanes: number }) {
       {lines.map((l) => (
         <path key={l.key} d={l.d} fill="none" stroke={l.color} strokeWidth={l.width} strokeLinecap="round" />
       ))}
-      <circle cx={x(row.lane)} cy={cy} r={3.4} fill={graphColor(row.lane)} stroke="#14171d" strokeWidth={1.4} />
+      <circle
+        cx={x(row.lane)}
+        cy={cy}
+        r={3.4}
+        fill={graphColor(row.lane)}
+        style={{ stroke: "var(--color-panel)" }}
+        strokeWidth={1.4}
+      />
     </svg>
   );
 }
@@ -165,9 +173,11 @@ function GitChangeRow({
             title="取消暂存"
             disabled={!!busy}
             onClick={() => void unstage(repo, [item.path])}
-            className="flex h-5 w-5 items-center justify-center rounded text-[13px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
+            className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
           >
-            −
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
+              <path d="M3.5 8h9" />
+            </svg>
           </button>
         )}
         {(groupKey === "unstaged" || groupKey === "untracked" || groupKey === "conflicted") && (
@@ -177,9 +187,11 @@ function GitChangeRow({
             title="暂存"
             disabled={!!busy}
             onClick={() => void stage(repo, [item.path])}
-            className="flex h-5 w-5 items-center justify-center rounded text-[13px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
+            className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
           >
-            +
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
+              <path d="M8 3v10M3.5 8.5L8 13l4.5-4.5" />
+            </svg>
           </button>
         )}
         {canDiscard && (
@@ -189,9 +201,12 @@ function GitChangeRow({
             title="丢弃更改"
             disabled={!!busy}
             onClick={() => onDiscard(item.path)}
-            className="flex h-5 w-5 items-center justify-center rounded text-[12px] text-muted hover:bg-panel-2 hover:text-red-400 disabled:opacity-40"
+            className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-red-400 disabled:opacity-40"
           >
-            ↶
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2" />
+              <path d="M3.2 2.8v2.7h2.7" />
+            </svg>
           </button>
         )}
         {(groupKey === "untracked" || groupKey === "unstaged") && (
@@ -201,9 +216,12 @@ function GitChangeRow({
             title="加入 .gitignore"
             disabled={!!busy}
             onClick={() => void ignorePath(repo, item.path)}
-            className="flex h-5 w-5 items-center justify-center rounded text-[11px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
+            className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
           >
-            ⊘
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <circle cx="8" cy="8" r="5" />
+              <path d="M4.5 11.5l7-7" />
+            </svg>
           </button>
         )}
       </div>
@@ -225,6 +243,7 @@ export function GitSidebar() {
   const setGitView = useGit((s) => s.setGitView);
   const openBranchPanel = useGit((s) => s.openBranchPanel);
   const openDiff = useGit((s) => s.openDiff);
+  const openReview = useGit((s) => s.openReview);
   const openCommitDetail = useGit((s) => s.openCommitDetail);
   const stage = useGit((s) => s.stage);
   const unstage = useGit((s) => s.unstage);
@@ -330,6 +349,36 @@ export function GitSidebar() {
           源代码管理
         </span>
         <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            aria-label="切换到搜索"
+            title="搜索 (Ctrl+Shift+F)"
+            onClick={() => {
+              setSidebarMode("search");
+              useSearch.getState().requestFocus();
+            }}
+            className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
+          >
+            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <circle cx="7" cy="7" r="4.2" />
+              <path d="M10.2 10.2L14 14" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            aria-label="审阅模式"
+            title="审阅模式（逐块暂存 / 丢弃）"
+            disabled={!repo || totalChanges === 0 || !!busy}
+            onClick={() => {
+              if (repo) openReview(repo);
+            }}
+            className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
+          >
+            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4">
+              <path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4z" />
+              <circle cx="8" cy="8" r="1.8" />
+            </svg>
+          </button>
           <button
             type="button"
             aria-label="刷新 Git 状态"
@@ -445,9 +494,11 @@ export function GitSidebar() {
                 title="抓取 (fetch)"
                 disabled={!!busy}
                 onClick={() => void fetchRepo(repo)}
-                className="h-7 shrink-0 rounded border border-line px-2 text-[11px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-line text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
               >
-                抓取
+                <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
+                  <path d="M8 2.5v7.5M5 7.2l3 3 3-3M3 12.8h10" />
+                </svg>
               </button>
               <button
                 type="button"
@@ -455,9 +506,12 @@ export function GitSidebar() {
                 title="拉取 (pull)"
                 disabled={!!busy}
                 onClick={() => void pullRepo(repo)}
-                className="h-7 shrink-0 rounded border border-line px-2 text-[11px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-line text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
               >
-                拉取
+                <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
+                  <path d="M8 2.5v8M5.2 7.8L8 10.6l2.8-2.8" />
+                  <path d="M3 13h10" />
+                </svg>
               </button>
               <button
                 type="button"
@@ -465,9 +519,12 @@ export function GitSidebar() {
                 title="推送 (push)"
                 disabled={!!busy}
                 onClick={() => void pushRepo(repo)}
-                className="h-7 shrink-0 rounded border border-line px-2 text-[11px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-line text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
               >
-                推送
+                <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
+                  <path d="M8 10.5v-8M5.2 5.2L8 2.5l2.8 2.7" />
+                  <path d="M3 13h10" />
+                </svg>
               </button>
             </div>
             <p className="mt-1.5 truncate px-0.5 text-[10px] text-muted" title={status.upstream ?? undefined}>
@@ -558,6 +615,7 @@ export function GitSidebar() {
                           <button
                             type="button"
                             aria-label={`全部取消暂存 ${group.title}`}
+                            title="全部取消暂存"
                             disabled={!!busy}
                             onClick={() =>
                               void unstage(
@@ -565,14 +623,17 @@ export function GitSidebar() {
                                 group.items.map((c) => c.path),
                               )
                             }
-                            className="rounded px-1.5 py-0.5 text-[10px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
+                            className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
                           >
-                            全部取消
+                            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
+                              <path d="M2.5 4.5h8M2.5 8h8M2.5 11.5h8M13.5 4.5h.1M13.5 8h.1M13.5 11.5h.1" />
+                            </svg>
                           </button>
                         ) : (
                           <button
                             type="button"
                             aria-label={`全部暂存 ${group.title}`}
+                            title="全部暂存"
                             disabled={!!busy}
                             onClick={() =>
                               void stage(
@@ -580,9 +641,11 @@ export function GitSidebar() {
                                 group.items.map((c) => c.path),
                               )
                             }
-                            className="rounded px-1.5 py-0.5 text-[10px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
+                            className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
                           >
-                            全部暂存
+                            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
+                              <path d="M8 2.5v7M5.2 6.8L8 9.6l2.8-2.8M3 12.8h10" />
+                            </svg>
                           </button>
                         )}
                       </div>

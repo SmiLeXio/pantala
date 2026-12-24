@@ -45,6 +45,14 @@ export function StatusBar() {
     }
   };
 
+  const openReview = () => {
+    if (!repoKey) return;
+    const git = useGit.getState();
+    git.setActiveRepo(repoKey);
+    git.openReview(repoKey);
+    void git.refresh(repoKey);
+  };
+
   return (
     <footer className="flex h-6 shrink-0 items-center justify-between gap-4 border-t border-line bg-panel px-3 text-[11px] text-muted">
       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -103,6 +111,27 @@ export function StatusBar() {
                 {changeCount > 0 ? `${changeCount} 个更改` : "无更改"}
               </span>
             </button>
+            {changeCount > 0 && (
+              <button
+                type="button"
+                aria-label="审阅更改"
+                title="审阅模式（逐块暂存 / 丢弃）"
+                onClick={openReview}
+                className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-panel-2 hover:text-ink"
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  className="h-3 w-3 shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                >
+                  <path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4z" />
+                  <circle cx="8" cy="8" r="1.8" />
+                </svg>
+                <span>审阅</span>
+              </button>
+            )}
           </div>
         )}
         <div className="min-w-0 flex-1 truncate">

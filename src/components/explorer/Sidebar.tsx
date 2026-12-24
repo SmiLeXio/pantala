@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { fuzzyMatch } from "../../lib/fuzzy";
 import { copyText, formatError, revealInExplorer, type DirEntry } from "../../lib/tauri";
 import { useGit } from "../../stores/git";
+import { useSearch } from "../../stores/search";
 import { useWorkspace, type RootFolder } from "../../stores/workspace";
 import { VirtualTree, type RowTarget } from "./VirtualTree";
 
@@ -343,6 +344,21 @@ export function Sidebar() {
           资源管理器
         </span>
         <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            aria-label="切换到搜索"
+            title="搜索 (Ctrl+Shift+F)"
+            onClick={() => {
+              useGit.getState().setSidebarMode("search");
+              useSearch.getState().requestFocus();
+            }}
+            className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
+          >
+            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <circle cx="7" cy="7" r="4.2" />
+              <path d="M10.2 10.2L14 14" />
+            </svg>
+          </button>
           <button
             type="button"
             aria-label="切换到源代码管理"

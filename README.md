@@ -5,7 +5,7 @@
 - 方案文档：[docs/plan.md](docs/plan.md)
 - 命名记录：[docs/naming.md](docs/naming.md)
 
-## 当前状态：M0 + M1 + M2 + M3
+## 当前状态：M0 + M1 + M2 + M3 + M4
 
 **M0 骨架**
 - Tauri 2 + Vite + React + TypeScript + Zustand + Tailwind CSS 4
@@ -27,7 +27,7 @@
 - 多光标与列选择：`Ctrl+D` 选中下一个相同项（可叠加多选区）、`Alt+点击` 添加光标、`Ctrl+Alt+↑/↓` 上下加光标、`Alt+拖动` 矩形列选择
 - 编辑体验：括号匹配与自动闭合（含跳过右括号）、缩进指南、自动换行、行号、字号 / 字体 / Tab 宽度、可选的保存时清理行尾空白、自动保存（可设延迟）
 - 分栏：`Ctrl+\` 切换左右两栏；各栏独立标签栏与编辑器状态；标签可拖拽排序、跨栏移动，中键关闭；关闭未保存标签时确认；空侧栏自动折叠
-- 导航：`Ctrl+G` 跳转到行（支持 `行:列`）、`Ctrl+Shift+P` 命令面板（18 条命令，模糊筛选 + 键盘导航）、`Ctrl+B` 切换侧栏
+- 导航：`Ctrl+G` 跳转到行（支持 `行:列`）、`Ctrl+Shift+P` 命令面板（模糊筛选 + 键盘导航）、`Ctrl+B` 切换侧栏
 - 设置：`settings.json`（位于系统应用配置目录，如 `%APPDATA%\com.pantala.editor\settings.json`）持久化；设置面板可视化修改即时写入；命令面板/侧栏可打开设置文件，保存后热应用并校验，JSON 无效时报错不应用；主题支持深色 / 浅色 / 跟随系统
 - 编码与换行：打开时自动识别 UTF-8（含 BOM）/ UTF-16 LE / UTF-16 BE / GBK，拒绝二进制文件；状态栏显示编码与换行符；保存保持原编码与原换行符（CRLF/LF），GBK 无法表示字符时报错且不写盘
 - 语言高亮扩展：新增 Python、Rust、C/C++、Java、SQL、XML/SVG、YAML，继续按需动态加载
@@ -42,6 +42,15 @@
 - 远程操作：抓取 / 拉取 / 推送（带忙碌状态与结果提示）；首次推送自动 `-u` 设置上游；拉取产生冲突时提示错误并在变更列表列出冲突文件
 - 多根仓库：每个根目录独立检测 Git 仓库，多仓库时侧栏提供仓库切换；保存文件、外部文件变更、切换标签时自动刷新状态
 - 实现：通过 Rust 异步命令调用系统 `git` CLI（不引入 libgit2，不阻塞 UI）
+
+**M4 AI 审阅与全局搜索**
+- Hunk 级暂存 / 丢弃 / 取消暂存：差异视图每个更改块标题行提供图标按钮；后端通过 stdin 把「文件头 + 单个 hunk 原文」交给 `git apply --recount`（`--cached` 暂存 / `--cached --reverse` 取消暂存 / `--reverse` 丢弃工作区块），丢弃前确认；操作后自动刷新状态并重载 diff
+- 审阅模式：Git 侧栏、状态栏「审阅」或命令面板进入；左侧汇总工作区所有修改文件（去重并标注暂存 / 未暂存 / 冲突 / 未跟踪），右侧嵌入差异视图；每块可暂存、丢弃、打开编辑（跳到该块首个修改行并关闭审阅）
+- 工作区 diff 可编辑：未暂存 / 未跟踪 / 冲突文件的差异视图可切换「编辑工作区文件」；并排显示左侧只读旧内容（删除行高亮）与右侧可编辑 CodeMirror 新内容（新增行高亮，语法高亮 + 撤销重做）；保存按原编码与换行符原子写回工作区并自动刷新 diff
+- 内容搜索（`Ctrl+Shift+F`）：Rust `ignore` 遍历全部工作区根 + `regex` crate 匹配，逐文件流式事件 `search://content` 推送，可取消；支持区分大小写 / 全词 / 正则；按文件分组可折叠、显示根徽章与匹配预览高亮；点击匹配打开文件并跳到对应行列；无效正则内联报错；跳过二进制与大于 5 MB 的文件，单文件 / 全局匹配数有上限
+- 文件名搜索跨项目：沿用 `Ctrl+P` 快速打开，跨所有根模糊搜索并在结果中显示「根/相对路径」
+- 命令面板新增「搜索: 全局内容搜索…」「Git: 审阅更改（逐块暂存 / 丢弃）」
+- 界面与体验同步优化：暗色主背景 `rgb(26,26,30)`，浅色主背景 `#ffffff`、浅色侧栏 / 标题栏 / 状态栏 `rgb(244,244,246)`，编辑器与滚动条配色同步；自建无边框标题栏（应用标识、当前文件与未保存圆点、拖拽 / 双击最大化、最小化 / 最大化(还原) / 关闭按钮、八方向透明缩放热区）；Git 远程操作、整组与行内操作、分支操作、差异视图工具栏及 hunk 操作等按钮图标化（保留 `aria-label` / `title`）；修复 `.git` 目录监听事件引发的刷新反馈循环
 
 ## 开发
 
@@ -60,22 +69,26 @@ src/
   app/App.tsx              应用布局、全局快捷键、fs 事件订阅
   components/explorer/     侧栏、虚拟滚动文件树、右键菜单与对话框
   components/editor/       CodeMirror 封装、标签页、查找替换条
-  components/git/          源代码管理侧栏、分支面板、差异视图、提交详情
+  components/git/          源代码管理侧栏、分支面板、差异视图、审阅模式、可编辑差异、提交详情
+  components/TitleBar.tsx  自建标题栏（窗口控制 + 拖拽 + 边缘缩放）
   components/CommandPalette.tsx  命令面板（Ctrl+Shift+P）
   components/GotoLine.tsx        跳转到行（Ctrl+G）
+  components/SearchPanel.tsx     全局内容搜索侧栏（Ctrl+Shift+F）
   components/SettingsPanel.tsx   设置面板
   components/PendingCloseDialog.tsx 未保存标签关闭确认
   components/QuickOpen.tsx Ctrl+P 快速打开
   components/StatusBar.tsx 状态栏
   stores/workspace.ts      Zustand 工作区状态（多根、树缓存、标签/分栏、设置、文件操作）
-  stores/git.ts            Zustand Git 状态（仓库状态、分支、日志、差异视图、远程操作）
+  stores/git.ts            Zustand Git 状态（仓库状态、分支、日志、差异视图/审阅、hunk 操作、远程操作）
+  stores/search.ts         Zustand 内容搜索状态（流式结果、选项、取消）
   lib/                     Tauri 命令封装、语言懒加载、会话、设置、模糊匹配、编辑器状态/搜索/缩进指南/列选择/主题、diff 解析/高亮/提交图
-  styles/index.css         深色主题与 Tailwind
+  styles/index.css         深色 / 浅色主题与 Tailwind
 src-tauri/
   src/commands/fs.rs       list_dir（ignore 规则）/ 读写 / 新建 / 重命名 / 回收站 / 资源管理器
-  src/commands/git.rs      Git：状态 / 分支 / 暂存 / 丢弃 / diff / 提交 / 日志 / 拉取推送
-  src/commands/watch.rs    notify 目录监听 + 300 ms 防抖合并
-  src/commands/search.rs   快速打开流式搜索 + 取消
+  src/commands/git.rs      Git：状态 / 分支 / 暂存 / 丢弃 / 补丁应用 / diff / 提交 / 日志 / 拉取推送
+  src/commands/watch.rs    notify 目录监听 + 300 ms 防抖合并（忽略 .git）
+  src/commands/search.rs   快速打开与内容搜索流式推送 + 取消
   src/commands/clipboard.rs 系统剪贴板
-  tauri.conf.json          窗口与打包配置
+  tauri.conf.json          窗口与打包配置（无边框窗口）
+  capabilities/default.json 权限（对话框 + 自建标题栏所需窗口控制/拖拽/缩放）
 ```

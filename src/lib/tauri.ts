@@ -76,6 +76,42 @@ export const searchFiles = (
   id: number,
 ) => invoke<void>("search_files", { query, roots, options, id });
 
+export interface ContentSearchMatch {
+  /** 1-based line number. */
+  line: number;
+  /** 1-based character column. */
+  column: number;
+  /** Match length in characters. */
+  length: number;
+  /** Line preview text. */
+  text: string;
+}
+
+export interface ContentSearchFile {
+  path: string;
+  name: string;
+  root: string;
+  relPath: string;
+  matches: ContentSearchMatch[];
+}
+
+export const searchContent = (
+  query: string,
+  roots: string[],
+  flags: { regex: boolean; caseSensitive: boolean; wholeWord: boolean },
+  options: ListOptions,
+  id: number,
+) =>
+  invoke<void>("search_content", {
+    query,
+    roots,
+    regex: flags.regex,
+    caseSensitive: flags.caseSensitive,
+    wholeWord: flags.wholeWord,
+    options,
+    id,
+  });
+
 export const cancelSearch = (id: number) => invoke<void>("cancel_search", { id });
 
 export async function pickFolders(): Promise<string[]> {
@@ -172,6 +208,9 @@ export const gitDeleteBranch = (repo: string, name: string, force = false) =>
   invoke<string>("git_delete_branch", { repo, name, force });
 
 export const gitStage = (repo: string, paths: string[]) => invoke<void>("git_stage", { repo, paths });
+
+export const gitApplyPatch = (repo: string, patch: string, cached: boolean, reverse: boolean) =>
+  invoke<void>("git_apply_patch", { repo, patch, cached, reverse });
 
 export const gitUnstage = (repo: string, paths: string[]) =>
   invoke<void>("git_unstage", { repo, paths });

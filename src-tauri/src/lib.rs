@@ -8,11 +8,12 @@ use commands::fs::{
     settings_path, write_file_atomic,
 };
 use commands::git::{
-    git_branches, git_checkout, git_commit, git_commit_files, git_create_branch, git_delete_branch,
-    git_diff, git_discard, git_fetch, git_file_pair, git_find_repo, git_ignore_path, git_log,
-    git_pull, git_push, git_rename_branch, git_stage, git_status, git_unstage,
+    git_apply_patch, git_branches, git_checkout, git_commit, git_commit_files, git_create_branch,
+    git_delete_branch, git_diff, git_discard, git_fetch, git_file_pair, git_find_repo,
+    git_ignore_path, git_log, git_pull, git_push, git_rename_branch, git_stage, git_status,
+    git_unstage,
 };
-use commands::search::{cancel_search, search_files, SearchState};
+use commands::search::{cancel_search, search_content, search_files, SearchState};
 use commands::watch::{set_watch_roots, unwatch_dir, watch_dir, WatchState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -39,8 +40,10 @@ pub fn run() {
             unwatch_dir,
             search_files,
             cancel_search,
+            search_content,
             copy_to_clipboard,
             git_find_repo,
+            git_apply_patch,
             git_status,
             git_branches,
             git_checkout,

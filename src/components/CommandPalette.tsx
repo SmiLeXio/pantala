@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { fuzzyMatch } from "../lib/fuzzy";
 import { repoForPath, useGit } from "../stores/git";
+import { useSearch } from "../stores/search";
 import { useWorkspace } from "../stores/workspace";
 
 interface Command {
@@ -44,6 +45,18 @@ export function CommandPalette() {
         run: () => {
           close();
           s().setQuickOpenOpen(true);
+        },
+      },
+      {
+        id: "content-search",
+        title: "搜索: 全局内容搜索…",
+        shortcut: "Ctrl+Shift+F",
+        run: () => {
+          close();
+          const st = s();
+          if (!st.sidebarVisible) st.toggleSidebar();
+          useGit.getState().setSidebarMode("search");
+          useSearch.getState().requestFocus();
         },
       },
       {
@@ -189,6 +202,21 @@ export function CommandPalette() {
           const tab = wst.tabs.find((t) => t.id === wst.activeTabId);
           const repo = repoForPath(git.repos, tab?.path) ?? git.activeRepo;
           if (repo) git.openBranchPanel(repo);
+        },
+      },
+      {
+        id: "git-review",
+        title: "Git: 审阅更改（逐块暂存 / 丢弃）",
+        run: () => {
+          close();
+          const git = useGit.getState();
+          const wst = s();
+          const tab = wst.tabs.find((t) => t.id === wst.activeTabId);
+          const repo =
+            repoForPath(git.repos, tab?.path) ??
+            git.activeRepo ??
+            Object.keys(git.repos)[0];
+          if (repo) git.openReview(repo);
         },
       },
       {

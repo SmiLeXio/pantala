@@ -1,12 +1,13 @@
 @import "tailwindcss";
 
 @theme {
-  --color-bg: #0f1115;
-  --color-panel: #14171d;
-  --color-panel-2: #1c212b;
-  --color-line: #232833;
-  --color-ink: #d7dae0;
-  --color-muted: #8b93a3;
+  /* Dark theme: main canvas rgb(26, 26, 30). */
+  --color-bg: #1a1a1e;
+  --color-panel: #1e1e23;
+  --color-panel-2: #26262c;
+  --color-line: #2f2f37;
+  --color-ink: #e4e4e8;
+  --color-muted: #9a9aa5;
   --color-accent: #f0b429;
   --color-accent-2: #ffd166;
 }
@@ -35,13 +36,13 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #2a3140;
+  background: #34343d;
   border: 2px solid transparent;
   border-radius: 6px;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3a4356;
+  background: #484853;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-corner {
@@ -60,10 +61,11 @@ body {
 
 /* Light theme overrides (Tailwind utilities read these CSS variables). */
 :root[data-theme="light"] {
+  /* Light theme: main canvas #ffffff, sidebar/panels rgb(244, 244, 246). */
   --color-bg: #ffffff;
-  --color-panel: #f6f7f9;
-  --color-panel-2: #eef0f4;
-  --color-line: #dfe3ea;
+  --color-panel: #f4f4f6;
+  --color-panel-2: #e9e9ee;
+  --color-line: #e0e0e6;
   --color-ink: #1f2430;
   --color-muted: #5f6b7d;
   --color-accent: #b7791f;
@@ -71,12 +73,12 @@ body {
 }
 
 :root[data-theme="light"] ::-webkit-scrollbar-thumb {
-  background: #c7ced9;
+  background: #cdcdd6;
   background-clip: content-box;
 }
 
 :root[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
-  background: #a9b3c2;
+  background: #b3b3bf;
   background-clip: content-box;
 }
 
@@ -91,7 +93,7 @@ body {
   background-image: linear-gradient(
     to right,
     transparent calc(50% - 0.5px),
-    var(--indent-guide, #242a36) 50%,
+    var(--indent-guide, #2f2f37) 50%,
     transparent calc(50% + 0.5px)
   );
   background-repeat: no-repeat;
@@ -121,6 +123,19 @@ body {
   background-color: rgba(56, 139, 253, 0.1);
   color: #0550ae;
 }
+/* Editable full-file diff panes use CodeMirror line decorations. */
+.cm-editor .cm-line.diff-add {
+  background-color: rgba(46, 160, 67, 0.16);
+}
+.cm-editor .cm-line.diff-del {
+  background-color: rgba(248, 81, 73, 0.16);
+}
+:root[data-theme="light"] .cm-editor .cm-line.diff-add {
+  background-color: rgba(46, 160, 67, 0.14);
+}
+:root[data-theme="light"] .cm-editor .cm-line.diff-del {
+  background-color: rgba(248, 81, 73, 0.12);
+}
 
 /* Syntax highlighting tokens used by read-only diff views (lezer classHighlighter) */
 .tok-keyword,
@@ -146,7 +161,7 @@ body {
   color: #f78c6c;
 }
 .tok-variableName {
-  color: #d7dae0;
+  color: #e4e4e8;
 }
 .tok-definition,
 .tok-local,
@@ -177,7 +192,7 @@ body {
 .tok-brace,
 .tok-paren,
 .tok-squareBracket {
-  color: #8b93a3;
+  color: #9a9aa5;
 }
 .tok-link,
 .tok-url {

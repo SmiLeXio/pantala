@@ -86,6 +86,7 @@ fn classify(event: &Event) -> Vec<(PathBuf, &'static str)> {
     event
         .paths
         .iter()
+        .filter(|p| !p.components().any(|c| c.as_os_str() == ".git"))
         .cloned()
         .map(|p| (p, kind))
         .collect()

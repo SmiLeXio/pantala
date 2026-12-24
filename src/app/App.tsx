@@ -9,14 +9,18 @@ import { BranchPanel } from "../components/git/BranchPanel";
 import { CommitDetail } from "../components/git/CommitDetail";
 import { DiffView } from "../components/git/DiffView";
 import { GitSidebar } from "../components/git/GitSidebar";
+import { ReviewView } from "../components/git/ReviewView";
 import { GotoLine } from "../components/GotoLine";
 import { PendingCloseDialog } from "../components/PendingCloseDialog";
 import { QuickOpen } from "../components/QuickOpen";
+import { SearchPanel } from "../components/SearchPanel";
 import { SettingsPanel } from "../components/SettingsPanel";
 import { StatusBar } from "../components/StatusBar";
+import { TitleBar, WindowResizeHandles } from "../components/TitleBar";
 import type { PaneId } from "../lib/editorStates";
 import { applyDocumentTheme, useResolvedDark } from "../lib/theme";
 import { repoForPath, useGit } from "../stores/git";
+import { useSearch, type ContentSearchPayload } from "../stores/search";
 import { useWorkspace, type FsChange } from "../stores/workspace";
 
 interface FsChangePayload {
@@ -140,6 +144,24 @@ export default function App() {
     };
   }, []);
 
+  // Subscribe to streaming content search events from Rust.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | null = null;
+    const setup = async () => {
+      const un = await listen<ContentSearchPayload>("search://content", (event) => {
+        useSearch.getState().handleEvent(event.payload);
+      });
+      if (disposed) un();
+      else unlisten = un;
+    };
+    void setup().catch(() => {});
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
   // Global shortcuts.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -150,6 +172,13 @@ export default function App() {
         if (key === "p") {
           e.preventDefault();
           store.setCommandPaletteOpen(!store.commandPaletteOpen);
+        } else if (key === "f") {
+          e.preventDefault();
+          store.setCommandPaletteOpen(false);
+          store.setQuickOpenOpen(false);
+          if (!store.sidebarVisible) store.toggleSidebar();
+          useGit.getState().setSidebarMode("search");
+          useSearch.getState().requestFocus();
         }
         return;
       }
@@ -206,8 +235,16 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-bg text-[13px] text-ink select-none">
+      <TitleBar />
       <div className="flex min-h-0 flex-1">
-        {sidebarVisible && (sidebarMode === "git" ? <GitSidebar /> : <Sidebar />)}
+        {sidebarVisible &&
+          (sidebarMode === "git" ? (
+            <GitSidebar />
+          ) : sidebarMode === "search" ? (
+            <SearchPanel />
+          ) : (
+            <Sidebar />
+          ))}
         <main className="relative flex min-w-0 flex-1">
           <EditorPane paneId="main" />
           {splitOpen && (
@@ -217,6 +254,7 @@ export default function App() {
             </>
           )}
           <DiffView />
+          <ReviewView />
         </main>
       </div>
       <StatusBar />
@@ -227,6 +265,7 @@ export default function App() {
       <PendingCloseDialog />
       <BranchPanel />
       <CommitDetail />
+      <WindowResizeHandles />
     </div>
   );
 }

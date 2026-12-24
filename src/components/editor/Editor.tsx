@@ -32,7 +32,7 @@ import {
   syntaxHighlighting,
 } from "@codemirror/language";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
-import { oneDark } from "@codemirror/theme-one-dark";
+import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 
 import { columnSelection } from "../../lib/columnSelection";
 import { cursors } from "../../lib/cursors";
@@ -77,8 +77,8 @@ const pantalaDark = EditorView.theme(
     "&": {
       height: "100%",
       width: "100%",
-      backgroundColor: "#0f1115",
-      color: "#d7dae0",
+      backgroundColor: "#1a1a1e",
+      color: "#e4e4e8",
     },
     ".cm-scroller": {
       fontFamily: "var(--editor-font)",
@@ -86,22 +86,22 @@ const pantalaDark = EditorView.theme(
       lineHeight: "1.65",
     },
     ".cm-gutters": {
-      backgroundColor: "#0f1115",
-      color: "#5b6472",
-      borderRight: "1px solid #1c212b",
+      backgroundColor: "#1a1a1e",
+      color: "#666672",
+      borderRight: "1px solid #2f2f37",
     },
     ".cm-activeLineGutter": {
-      backgroundColor: "#171c25",
-      color: "#9aa3b2",
+      backgroundColor: "#24242a",
+      color: "#a6a6b2",
     },
     ".cm-activeLine": {
-      backgroundColor: "#161a22",
+      backgroundColor: "#202026",
     },
     "&.cm-focused": {
       outline: "none",
     },
     ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
-      backgroundColor: "#2c3a52",
+      backgroundColor: "#333b4f",
     },
     ".cm-cursor": {
       borderLeftColor: "#f0b429",
@@ -124,16 +124,16 @@ const pantalaLight = EditorView.theme(
       lineHeight: "1.65",
     },
     ".cm-gutters": {
-      backgroundColor: "#f7f8fa",
+      backgroundColor: "#f4f4f6",
       color: "#8a94a6",
-      borderRight: "1px solid #e5e8ee",
+      borderRight: "1px solid #e0e0e6",
     },
     ".cm-activeLineGutter": {
-      backgroundColor: "#eef1f5",
+      backgroundColor: "#e9e9ee",
       color: "#4b5565",
     },
     ".cm-activeLine": {
-      backgroundColor: "#f6f8fb",
+      backgroundColor: "#f6f6f8",
     },
     "&.cm-focused": {
       outline: "none",
@@ -150,7 +150,7 @@ const pantalaLight = EditorView.theme(
 
 function themeExtensions(dark: boolean): Extension {
   return dark
-    ? [oneDark, pantalaDark]
+    ? [pantalaDark, syntaxHighlighting(oneDarkHighlightStyle, { fallback: true })]
     : [pantalaLight, syntaxHighlighting(defaultHighlightStyle, { fallback: true })];
 }
 

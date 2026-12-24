@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import {
   formatError,
+  gitApplyPatch,
   gitBranches,
   gitCheckout,
   gitCommit,
@@ -19,6 +20,8 @@ import {
   gitStage,
   gitStatus,
   gitUnstage,
+  readFile,
+  writeFileAtomic,
   type GitBranch,
   type GitChange,
   type GitCommit,
@@ -26,7 +29,7 @@ import {
   type GitRepoStatus,
 } from "../lib/tauri";
 
-export type SidebarMode = "explorer" | "git";
+export type SidebarMode = "explorer" | "git" | "search";
 export type GitView = "changes" | "history";
 
 export interface GitDiffTarget {
@@ -59,6 +62,10 @@ interface GitState {
   gitView: GitView;
   branchPanelOpen: boolean;
   diffView: GitDiffTarget | null;
+  /** Incremented whenever the working tree/index changes so open diffs reload. */
+  diffVersion: number;
+  reviewOpen: boolean;
+  reviewRepo: string | null;
   commitDetail: GitCommitDetailState | null;
   logs: Record<string, GitCommit[]>;
   branches: GitBranch[];
@@ -77,6 +84,16 @@ interface GitState {
   openBranchPanel: (repo?: string) => void;
   openDiff: (target: GitDiffTarget) => void;
   closeDiff: () => void;
+  openReview: (repo?: string) => void;
+  closeReview: () => void;
+  applyHunk: (
+    target: GitDiffTarget,
+    patch: string,
+    cached: boolean,
+    reverse: boolean,
+    message: string,
+  ) => Promise<boolean>;
+  saveWorktreeFile: (target: GitDiffTarget, text: string) => Promise<boolean>;
   openCommitDetail: (repo: string, commit: GitCommit) => Promise<void>;
   closeCommitDetail: () => void;
   loadBranches: (repo: string) => Promise<void>;
@@ -171,6 +188,9 @@ export const useGit = create<GitState>((set, get) => {
     gitView: "changes",
     branchPanelOpen: false,
     diffView: null,
+    diffVersion: 0,
+    reviewOpen: false,
+    reviewRepo: null,
     commitDetail: null,
     logs: {},
     branches: [],
@@ -216,6 +236,7 @@ export const useGit = create<GitState>((set, get) => {
       const state = get();
       const targets = repo ? [repo] : Object.keys(state.repos);
       await Promise.all(targets.map((r) => refreshRepo(r)));
+      set((s) => ({ diffVersion: s.diffVersion + 1 }));
     },
 
     async refreshForPath(path) {
@@ -231,10 +252,12 @@ export const useGit = create<GitState>((set, get) => {
         if (!repo) return;
         set({ activeRepo: repo });
         await refreshRepo(repo);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
         return;
       }
       set((s) => ({ activeRepo: repo ?? s.activeRepo }));
       await refreshRepo(repo);
+      set((s) => ({ diffVersion: s.diffVersion + 1 }));
     },
 
     async refreshLog(repo) {
@@ -277,11 +300,47 @@ export const useGit = create<GitState>((set, get) => {
     },
 
     openDiff(target) {
-      set({ diffView: target });
+      set({ diffView: target, reviewOpen: false });
     },
 
     closeDiff() {
       set({ diffView: null });
+    },
+
+    openReview(repo) {
+      const target = repo ?? get().activeRepo ?? Object.keys(get().repos)[0] ?? null;
+      if (!target) return;
+      set({ reviewOpen: true, reviewRepo: target, activeRepo: target, diffView: null });
+    },
+
+    closeReview() {
+      set({ reviewOpen: false });
+    },
+
+    async applyHunk(target, patch, cached, reverse, message) {
+      set({ busy: "应用补丁" });
+      try {
+        await gitApplyPatch(target.repo, patch, cached, reverse);
+        await refreshRepo(target.repo);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
+        setNotice(set, { kind: "info", text: message });
+        return true;
+      } catch (err) {
+        setNotice(set, { kind: "error", text: formatError(err) });
+        return false;
+      } finally {
+        set({ busy: null });
+      }
+    },
+
+    async saveWorktreeFile(target, text) {
+      return op("保存工作区文件", async () => {
+        const info = await readFile(target.absPath);
+        await writeFileAtomic(target.absPath, text, info.encoding, info.eol);
+        await refreshRepo(target.repo);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
+        return "已保存工作区文件";
+      });
     },
 
     async openCommitDetail(repo, commit) {
@@ -320,6 +379,7 @@ export const useGit = create<GitState>((set, get) => {
       return op("暂存", async () => {
         await gitStage(repo, paths);
         await refreshRepo(repo);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
       });
     },
 
@@ -328,6 +388,7 @@ export const useGit = create<GitState>((set, get) => {
       return op("取消暂存", async () => {
         await gitUnstage(repo, paths);
         await refreshRepo(repo);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
       });
     },
 
@@ -336,6 +397,7 @@ export const useGit = create<GitState>((set, get) => {
       return op("丢弃更改", async () => {
         await gitDiscard(repo, paths);
         await refreshRepo(repo);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
         return "已丢弃更改";
       });
     },
