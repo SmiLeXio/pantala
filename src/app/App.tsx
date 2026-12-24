@@ -1,15 +1,22 @@
 import { useEffect } from "react";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import { Editor } from "../components/editor/Editor";
 import { TabBar } from "../components/editor/TabBar";
 import { Sidebar } from "../components/explorer/Sidebar";
+import { QuickOpen } from "../components/QuickOpen";
 import { StatusBar } from "../components/StatusBar";
-import { useWorkspace } from "../stores/workspace";
+import { useWorkspace, type FsChange } from "../stores/workspace";
+
+interface FsChangePayload {
+  changes: FsChange[];
+}
 
 export default function App() {
   const activeTabId = useWorkspace((s) => s.activeTabId);
-  const root = useWorkspace((s) => s.root);
-  const openFolderDialog = useWorkspace((s) => s.openFolderDialog);
+  const hasRoots = useWorkspace((s) => s.roots.length > 0);
+  const addRootDialog = useWorkspace((s) => s.addRootDialog);
+  const quickOpenOpen = useWorkspace((s) => s.quickOpenOpen);
   const title = useWorkspace((s) => {
     const tab = s.tabs.find((t) => t.id === s.activeTabId);
     return tab ? `${tab.dirty ? "● " : ""}${tab.name} — Pantala` : "Pantala";
@@ -20,12 +27,37 @@ export default function App() {
     void useWorkspace.getState().restoreSession();
   }, []);
 
-  // Global Ctrl/Cmd+S, so saving works even when focus isn't in the editor.
+  // Subscribe to filesystem watcher events from Rust.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | null = null;
+    const setup = async () => {
+      const un = await listen<FsChangePayload>("fs://change", (event) => {
+        void useWorkspace.getState().handleFsChanges(event.payload.changes);
+      });
+      if (disposed) un();
+      else unlisten = un;
+    };
+    void setup().catch(() => {});
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  // Global shortcuts: Ctrl/Cmd+S to save, Ctrl/Cmd+P for quick open.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "s") {
         e.preventDefault();
         void useWorkspace.getState().saveActive();
+      } else if (key === "p") {
+        e.preventDefault();
+        const store = useWorkspace.getState();
+        if (store.roots.length === 0) return;
+        store.setQuickOpenOpen(!store.quickOpenOpen);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -49,17 +81,17 @@ export default function App() {
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-bg px-6 text-center">
                 <p className="text-base font-medium text-ink">Pantala</p>
                 <p className="max-w-sm text-[13px] leading-relaxed text-muted">
-                  {root
-                    ? "从左侧文件树选择一个文件开始编辑。Ctrl+S 保存。"
-                    : "打开一个文件夹开始编辑。Ctrl+S 保存。"}
+                  {hasRoots
+                    ? "从左侧文件树选择一个文件开始编辑，Ctrl+P 快速打开。"
+                    : "添加一个或多个文件夹开始编辑。Ctrl+S 保存，Ctrl+P 快速打开。"}
                 </p>
-                {!root && (
+                {!hasRoots && (
                   <button
                     type="button"
-                    onClick={() => void openFolderDialog()}
+                    onClick={() => void addRootDialog()}
                     className="rounded-md bg-accent px-4 py-1.5 text-[13px] font-medium text-[#1a1405] hover:bg-accent-2"
                   >
-                    打开文件夹
+                    添加文件夹
                   </button>
                 )}
               </div>
@@ -68,6 +100,7 @@ export default function App() {
         </main>
       </div>
       <StatusBar />
+      {quickOpenOpen && <QuickOpen />}
     </div>
   );
 }

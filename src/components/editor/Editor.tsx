@@ -125,6 +125,7 @@ export function Editor() {
   const viewRef = useRef<EditorView | null>(null);
   const activeTabId = useWorkspace((s) => s.activeTabId);
   const tabIdsKey = useWorkspace((s) => s.tabs.map((t) => t.id).join("\n"));
+  const reloadToken = useWorkspace((s) => s.reloadToken);
 
   // Create the single EditorView once.
   useEffect(() => {
@@ -169,6 +170,19 @@ export function Editor() {
 
     currentTabId = activeTabId;
     let state = editorStates.get(activeTabId);
+    // The buffer can change underneath us when a clean tab is reloaded from disk.
+    if (state && !tab.dirty && state.doc.toString() !== tab.content) {
+      const sel = state.selection.main;
+      state = EditorState.create({
+        doc: tab.content,
+        selection: clampSelection(sel.anchor, sel.head, tab.content.length),
+        extensions: [
+          baseExtensions(),
+          EditorView.updateListener.of(handleUpdate),
+        ],
+      });
+      editorStates.set(activeTabId, state);
+    }
     if (!state) {
       const saved = cursors.get(activeTabId);
       state = EditorState.create({
@@ -212,7 +226,7 @@ export function Editor() {
     }
 
     view.focus();
-  }, [activeTabId]);
+  }, [activeTabId, reloadToken]);
 
   return <div ref={containerRef} className="h-full w-full overflow-hidden" />;
 }

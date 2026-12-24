@@ -29,7 +29,7 @@ export function TabBar() {
               key={tab.id}
               role="tab"
               aria-selected={active}
-              title={tab.path}
+              title={`${tab.path}${tab.diskChanged ? "\n磁盘已变更" : ""}${tab.missing ? "\n文件已被删除" : ""}`}
               onClick={() => setActiveTab(tab.id)}
               onMouseDown={(e) => {
                 if (e.button === 1) {
@@ -44,6 +44,16 @@ export function TabBar() {
               }`}
             >
               <span className="max-w-52 truncate">{tab.name}</span>
+              {tab.missing && (
+                <span title="文件已被删除" className="text-[11px] font-bold text-red-400">
+                  !
+                </span>
+              )}
+              {tab.diskChanged && !tab.missing && (
+                <span title="磁盘已变更" className="text-[11px] font-bold text-accent-2">
+                  ≠
+                </span>
+              )}
               <button
                 type="button"
                 aria-label={tab.dirty ? "未保存" : `关闭 ${tab.name}`}

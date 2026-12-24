@@ -2,9 +2,8 @@ import { languageLabel } from "../lib/languages";
 import { useWorkspace } from "../stores/workspace";
 
 export function StatusBar() {
-  const root = useWorkspace((s) => s.root);
   const tab = useWorkspace((s) => s.tabs.find((t) => t.id === s.activeTabId) ?? null);
-  const hasTabs = useWorkspace((s) => s.tabs.length > 0);
+  const rootCount = useWorkspace((s) => s.roots.length);
   const cursor = useWorkspace((s) => s.cursor);
   const status = useWorkspace((s) => s.status);
 
@@ -17,12 +16,19 @@ export function StatusBar() {
             {status.text}
           </span>
         ) : (
-          <span className="truncate">{root ?? "未打开文件夹"}</span>
+          <span className="truncate">
+            {tab ? tab.path : `${rootCount} 个项目`}
+          </span>
         )}
       </div>
       <div className="flex shrink-0 items-center gap-4">
         {tab && (
           <>
+            {tab.missing ? (
+              <span className="text-red-400">文件已被删除</span>
+            ) : tab.diskChanged ? (
+              <span className="text-accent-2">磁盘已变更（保存将覆盖）</span>
+            ) : null}
             <span>{tab.dirty ? "● 未保存" : "已保存"}</span>
             <span>{languageLabel(tab.path)}</span>
             <span>
@@ -30,7 +36,6 @@ export function StatusBar() {
             </span>
           </>
         )}
-        {!tab && hasTabs && <span>未选中标签页</span>}
       </div>
     </footer>
   );
