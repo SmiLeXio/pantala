@@ -1,4 +1,7 @@
 import { useEffect } from "react";
+import { Cancel01Icon } from "@hugeicons/core-free-icons";
+
+import { UiIcon } from "./icons";
 
 interface ShortcutGroup {
   title: string;
@@ -88,9 +91,7 @@ export function ShortcutsPanel({ onClose }: { onClose: () => void }) {
             onClick={onClose}
             className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
           >
-            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
+            <UiIcon icon={Cancel01Icon} size={16} strokeWidth={1.7} />
           </button>
         </div>
         <div className="grid grid-cols-1 gap-x-6 gap-y-4 overflow-y-auto p-4 sm:grid-cols-2">

@@ -5,7 +5,7 @@
 - 方案文档：[docs/plan.md](docs/plan.md)
 - 命名记录：[docs/naming.md](docs/naming.md)
 
-## 当前状态：M0 + M1 + M2 + M3 + M4 + M5 + M6 + 试用优化
+## 当前状态：M0 + M1 + M2 + M3 + M4 + M5 + M6 + M7 + 试用优化
 
 **M0 骨架**
 - Tauri 2 + Vite + React + TypeScript + Zustand + Tailwind CSS 4
@@ -16,7 +16,7 @@
 
 **M1 资源管理器**
 - 多根工作区：一个窗口可添加/移除多个文件夹，侧栏按根分组，每个根有独立颜色标识
-- 文件树：真实懒加载、虚拟滚动；遵循 `.gitignore` / `.ignore`（Rust `ignore` crate），设置里可切换「显示被忽略文件」「显示隐藏文件」（`.git` 始终隐藏）
+- 文件树：真实懒加载、虚拟滚动；遵循 `.gitignore` / `.ignore`（Rust `ignore` crate）；默认显示隐藏文件与被忽略文件（设置里可分别关闭，`.git` 始终隐藏）；文件和文件夹按类型/名称显示对应图标
 - 文件操作：右键新建文件 / 新建文件夹 / 重命名 / 删除（移到回收站，`trash` crate）/ 在资源管理器中显示 / 复制路径；操作后自动刷新
 - 文件监听：Rust `notify`，每个已展开目录独立非递归监听 + 300 ms 防抖合并，事件 `fs://change` 推送前端；树与已打开标签自动反映外部改动（未修改标签自动重载，有未保存修改时提示「磁盘已变更」不覆盖）
 - 快速打开（`Ctrl+P`）：跨所有根目录按文件名模糊搜索（Rust `ignore` 遍历 + 子序列打分，流式事件推送，可取消）
@@ -75,7 +75,15 @@
 
 > 说明：性能数值用 release 可执行文件 + CDP 基准脚本测得。CDP 调试端口会显著推迟 WebView2 导航开始时间，因此冷启动同时用无调试端口的外部屏幕采集核对；内存采用 Windows 任务管理器展示的私有工作集口径。基准在 Windows 11 / WebView2 上进行，不同机器与后台负载会有波动。
 
-E2E 回归：M6 41 项、M5 43 项、M4 66 项、M3 59 项、M3-extra 22 项、试用优化专项 39 项全部通过（M4 中 2 项旧版不透明顶栏配色断言已按新版透明顶栏 + 卡片配色更新）。
+E2E 回归：M7 20 项、M6 41 项、M5 43 项、M4 66 项、M3 59 项、M3-extra 22 项、试用优化专项 39 项全部通过（M4 中 2 项旧版不透明顶栏配色断言已按新版透明顶栏 + 卡片配色更新）。
+
+**M7 启动体验、文件树完整性与图标体系**
+- 窗口居中：主窗口配置 `center: true`，启动时在工作区正中间显示，不再偏向右下
+- 剪贴板权限：Rust 侧通过 Tauri 权限请求回调自动允许 WebView2 的剪贴板读取，复制 / 粘贴相关操作不再反复弹出「想要查看复制到剪贴板的文本和图像」；错误信息的「复制错误信息」也改走 Rust 剪贴板命令
+- 文件树完整显示 + 类型图标：
+  - 资源管理器默认显示隐藏文件（点文件 / 点目录）与被 `.gitignore` / `.ignore` 忽略的文件（如 `node_modules`、`dist`），`.git` 始终隐藏；旧设置文件通过 `settingsVersion: 2` 一次性迁移打开两个开关。内容搜索仍固定跳过隐藏与被忽略目录，避免扫描 `node_modules` 拖慢搜索
+  - 文件夹按名称匹配不同颜色与语义图标（`src` / `.vscode` / `node_modules` / `dist` / `public` / `scripts` 等）；文件按精确文件名和扩展名匹配图标与颜色（`package.json`、`.env*`、`Dockerfile`、`vite.config.*`、`tsconfig.json`、TypeScript / React / JavaScript / Python / C++ / Java / PHP / SQL / HTML / CSS / Markdown / JSON / YAML / 表格 / PDF / 图片 / 压缩包等）
+- 全应用图标统一迁移到 [Hugeicons](https://hugeicons.com/)（`@hugeicons/react` + `@hugeicons/core-free-icons`）：功能栏、自建标题栏窗口控制、项目标签、资源管理器工具栏、搜索、Git 侧栏（含区分化的 fetch / pull / push）、分支面板、差异视图、审阅模式、状态栏、命令面板 / 快捷键 / 性能面板 / 冲突横幅等全部 UI 图标；仅提交图保留自绘 SVG
 
 **M6 多项目标签与 Git 侧栏改版**
 - 顶部栏项目标签页：每打开一个项目，在标题栏左侧追加一个标签（项目名首尾词首字母图标，背景取项目色；激活标签高亮，支持点击切换、关闭按钮、`+` 打开新项目，标签多时可横向滚动）；不再把多个项目的文件混在同一个树里
@@ -111,6 +119,9 @@ src/
   components/git/          源代码管理侧栏、分支面板、差异视图、审阅模式、可编辑差异、提交详情
   components/TitleBar.tsx  自建标题栏（窗口控制 + 拖拽 + 边缘缩放）
   components/ProjectTabs.tsx 顶部栏多项目标签页（项目色图标、切换、关闭、打开项目）
+  components/errors...
+  components/FileIcon.tsx  资源管理器文件/文件夹类型图标（Hugeicons + 类型配色映射）
+  components/icons.tsx     Hugeicons 图标统一封装
   components/ActivityRail.tsx 左侧竖向功能栏（logo、视图切换、终端/快捷键/设置）
   components/CommandPalette.tsx  命令面板（Ctrl+Shift+P）
   components/GotoLine.tsx        跳转到行（Ctrl+G）

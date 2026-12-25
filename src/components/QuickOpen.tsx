@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { Search01Icon } from "@hugeicons/core-free-icons";
+
+import { UiIcon } from "./icons";
 
 import { cancelSearch, formatError, searchFiles, type QuickOpenItem } from "../lib/tauri";
 import { useWorkspace } from "../stores/workspace";
@@ -211,10 +214,7 @@ export function QuickOpen() {
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-line px-3">
-          <svg viewBox="0 0 16 16" className="h-4 w-4 shrink-0 text-muted" fill="none" stroke="currentColor" strokeWidth="1.4">
-            <circle cx="7" cy="7" r="4.2" />
-            <path d="M10.2 10.2 14 14" />
-          </svg>
+          <UiIcon icon={Search01Icon} size={16} strokeWidth={1.6} className="shrink-0 text-muted" />
           <input
             ref={inputRef}
             value={query}

@@ -1,5 +1,27 @@
 import { useEffect, useMemo, useState } from "react";
+import {
+  Alert02Icon,
+  ArrowDownToLineIcon,
+  CancelCircleIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  CloudDownloadIcon,
+  EyeIcon,
+  Folder01Icon,
+  GitBranchIcon,
+  HistoryIcon,
+  InboxDownloadIcon,
+  InboxUploadIcon,
+  MinusSignIcon,
+  MinusSignSquareIcon,
+  PencilEdit02Icon,
+  Refresh01Icon,
+  Search01Icon,
+  SparklesIcon,
+  Undo02Icon,
+} from "@hugeicons/core-free-icons";
 
+import { UiIcon } from "../icons";
 import { computeGraph, graphColor, type GraphRow } from "../../lib/gitGraph";
 import { activeRootOf } from "../../lib/project";
 import { repoForPath, useGit } from "../../stores/git";
@@ -125,129 +147,64 @@ function GraphCell({ row, maxLanes }: { row: GraphRow; maxLanes: number }) {
 
 function SmallChevron({ open }: { open: boolean }) {
   return (
-    <svg
-      viewBox="0 0 16 16"
-      className={`h-3 w-3 shrink-0 text-muted transition-transform ${open ? "rotate-90" : ""}`}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M6 3.5 10.5 8 6 12.5" />
-    </svg>
+    <UiIcon
+      icon={ChevronRightIcon}
+      size={12}
+      strokeWidth={1.9}
+      className={`shrink-0 text-muted transition-transform ${open ? "rotate-90" : ""}`}
+    />
   );
 }
 
 function IconSearch() {
-  return (
-    <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5">
-      <circle cx="7" cy="7" r="4.2" />
-      <path d="M10.2 10.2 14 14" />
-    </svg>
-  );
+  return <UiIcon icon={Search01Icon} size={16} strokeWidth={1.6} />;
 }
 
 function IconEye() {
-  return (
-    <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4">
-      <path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4z" />
-      <circle cx="8" cy="8" r="1.8" />
-    </svg>
-  );
+  return <UiIcon icon={EyeIcon} size={16} strokeWidth={1.6} />;
 }
 
 function IconRefresh() {
-  return (
-    <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M13 8a5 5 0 1 1-1.46-3.54" />
-      <path d="M13 2.8v2.6h-2.6" />
-    </svg>
-  );
+  return <UiIcon icon={Refresh01Icon} size={16} strokeWidth={1.6} />;
 }
 
 function IconFolder() {
-  return (
-    <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
-      <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.7l1.3 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z" />
-    </svg>
-  );
+  return <UiIcon icon={Folder01Icon} size={16} strokeWidth={1.6} />;
 }
 
 function IconBranch({ className = "h-3.5 w-3.5" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-      <circle cx="4.5" cy="3.5" r="1.5" />
-      <circle cx="4.5" cy="12.5" r="1.5" />
-      <circle cx="11.5" cy="6" r="1.5" />
-      <path d="M4.5 5v6M6 6h2.5a3 3 0 0 0 3-3" />
-    </svg>
-  );
+  return <UiIcon icon={GitBranchIcon} size={14} strokeWidth={1.7} className={className} />;
 }
 
 /** Cloud + down arrow: download remote refs without merging (fetch). */
 function IconFetch() {
-  return (
-    <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4.8 6.3A3 3 0 0 1 10.5 5a2.5 2.5 0 0 1 2.8 2.4 2.2 2.2 0 0 1-1.2 2" />
-      <path d="M8 8.4v4.8M6.1 11.4 8 13.3l1.9-1.9" />
-    </svg>
-  );
+  return <UiIcon icon={CloudDownloadIcon} size={16} strokeWidth={1.6} />;
 }
 
 /** Down arrow into a tray: download and integrate into the worktree (pull). */
 function IconPull() {
-  return (
-    <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M8 2.4v7.2M5.2 6.8 8 9.6l2.8-2.8" />
-      <path d="M3 11.4v1.2c0 .5.4.9.9.9h8.2c.5 0 .9-.4.9-.9v-1.2" />
-    </svg>
-  );
+  return <UiIcon icon={InboxDownloadIcon} size={16} strokeWidth={1.6} />;
 }
 
 /** Up arrow out of a tray: upload local commits (push). */
 function IconPush() {
-  return (
-    <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M8 9.8V2.6M5.2 5.4 8 2.6l2.8 2.8" />
-      <path d="M3 11.4v1.2c0 .5.4.9.9.9h8.2c.5 0 .9-.4.9-.9v-1.2" />
-    </svg>
-  );
+  return <UiIcon icon={InboxUploadIcon} size={16} strokeWidth={1.6} />;
 }
 
 function IconCheck() {
-  return (
-    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M3 8.4l3.1 3.1L13 4.6" />
-    </svg>
-  );
+  return <UiIcon icon={CheckIcon} size={14} strokeWidth={2.1} />;
 }
 
 function IconSparkle() {
-  return (
-    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M8 2.2l1.1 3.2 3.2 1.1-3.2 1.1L8 10.8 6.9 7.6 3.7 6.5l3.2-1.1z" />
-      <path d="M12.6 10.3l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z" />
-    </svg>
-  );
+  return <UiIcon icon={SparklesIcon} size={14} strokeWidth={1.5} />;
 }
 
 function IconStageAll() {
-  return (
-    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M8 2.6v7.2M5.2 7 8 9.8 10.8 7" />
-      <path d="M3 12.8h10" />
-    </svg>
-  );
+  return <UiIcon icon={ArrowDownToLineIcon} size={14} strokeWidth={1.7} />;
 }
 
 function IconHistory() {
-  return (
-    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="8" cy="8" r="5" />
-      <path d="M8 5v3.2l2.1 1.3" />
-    </svg>
-  );
+  return <UiIcon icon={HistoryIcon} size={14} strokeWidth={1.6} />;
 }
 
 interface ChangeGroup {
@@ -309,9 +266,7 @@ function GitChangeRow({
             onClick={() => void unstage(repo, [item.path])}
             className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
           >
-            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M3.5 8h9" />
-            </svg>
+            <UiIcon icon={MinusSignIcon} size={14} strokeWidth={1.8} />
           </button>
         )}
         {(groupKey === "unstaged" || groupKey === "untracked" || groupKey === "conflicted") && (
@@ -323,9 +278,7 @@ function GitChangeRow({
             onClick={() => void stage(repo, [item.path])}
             className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
           >
-            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M8 3v10M3.5 8.5L8 13l4.5-4.5" />
-            </svg>
+            <UiIcon icon={ArrowDownToLineIcon} size={14} strokeWidth={1.7} />
           </button>
         )}
         {groupKey === "conflicted" && (
@@ -337,9 +290,7 @@ function GitChangeRow({
               onClick={() => void useWorkspace.getState().openFile(item.absPath)}
               className="flex h-5 w-5 items-center justify-center rounded text-red-400 hover:bg-panel-2 disabled:opacity-40"
             >
-              <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M11.3 2.3l2.4 2.4L5.2 13.2l-3.1.7.7-3.1z" />
-              </svg>
+              <UiIcon icon={PencilEdit02Icon} size={14} strokeWidth={1.6} />
             </button>
             <button
               type="button"
@@ -349,9 +300,7 @@ function GitChangeRow({
               onClick={() => void stage(repo, [item.path])}
               className="flex h-5 w-5 items-center justify-center rounded text-emerald-400 hover:bg-panel-2 disabled:opacity-40"
             >
-              <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
-                <path d="M3 8.4l3.1 3.1L13 4.6" />
-              </svg>
+              <UiIcon icon={CheckIcon} size={14} strokeWidth={2} />
             </button>
           </>
         )}
@@ -364,10 +313,7 @@ function GitChangeRow({
             onClick={() => onDiscard(item.path)}
             className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-red-400 disabled:opacity-40"
           >
-            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2" />
-              <path d="M3.2 2.8v2.7h2.7" />
-            </svg>
+            <UiIcon icon={Undo02Icon} size={14} strokeWidth={1.7} />
           </button>
         )}
         {(groupKey === "untracked" || groupKey === "unstaged") && (
@@ -379,10 +325,7 @@ function GitChangeRow({
             onClick={() => void ignorePath(repo, item.path)}
             className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
           >
-            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <circle cx="8" cy="8" r="5" />
-              <path d="M4.5 11.5l7-7" />
-            </svg>
+            <UiIcon icon={CancelCircleIcon} size={14} strokeWidth={1.6} />
           </button>
         )}
       </div>
@@ -847,10 +790,7 @@ export function GitSidebar() {
                       className="mx-2 mt-2 shrink-0 rounded border border-red-500/40 bg-red-500/10 px-2 py-1.5 text-[11px]"
                     >
                       <div className="flex items-center gap-1 font-medium text-red-300">
-                        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5">
-                          <path d="M8 2.2l6 10.8H2z" />
-                          <path d="M8 6.2v3.2M8 11.5v.1" />
-                        </svg>
+                        <UiIcon icon={Alert02Icon} size={14} strokeWidth={1.7} className="shrink-0" />
                         {status.conflicted.length > 0
                           ? `检测到 ${status.conflicted.length} 个冲突文件`
                           : `正在进行${opLabel}`}
@@ -920,9 +860,7 @@ export function GitSidebar() {
                                   }
                                   className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
                                 >
-                                  <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                    <path d="M2.5 4.5h8M2.5 8h8M2.5 11.5h8M13.5 4.5h.1M13.5 8h.1M13.5 11.5h.1" />
-                                  </svg>
+                                  <UiIcon icon={MinusSignSquareIcon} size={14} strokeWidth={1.6} />
                                 </button>
                               ) : (
                                 <button
@@ -938,9 +876,7 @@ export function GitSidebar() {
                                   }
                                   className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
                                 >
-                                  <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                    <path d="M8 2.5v7M5.2 6.8L8 9.6l2.8-2.8M3 12.8h10" />
-                                  </svg>
+                                  <UiIcon icon={ArrowDownToLineIcon} size={14} strokeWidth={1.7} />
                                 </button>
                               )}
                             </div>
@@ -1004,10 +940,7 @@ export function GitSidebar() {
                   }}
                   className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
                 >
-                  <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M13 8a5 5 0 1 1-1.46-3.54" />
-                    <path d="M13 2.8v2.6h-2.6" />
-                  </svg>
+                  <UiIcon icon={Refresh01Icon} size={14} strokeWidth={1.7} />
                 </button>
               </div>
               {timelineOpen && (

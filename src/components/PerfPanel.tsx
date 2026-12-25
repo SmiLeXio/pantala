@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { Cancel01Icon } from "@hugeicons/core-free-icons";
+
+import { UiIcon } from "./icons";
 
 import {
   getPerfSnapshot,
@@ -152,9 +155,7 @@ export function PerfPanel({ onClose }: { onClose: () => void }) {
             onClick={onClose}
             className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
           >
-            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
+            <UiIcon icon={Cancel01Icon} size={13} strokeWidth={1.8} />
           </button>
         </div>
       </div>

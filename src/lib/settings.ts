@@ -31,9 +31,12 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   autoSave: false,
   autoSaveDelay: 800,
   trimTrailingWhitespace: false,
-  showHidden: false,
-  showIgnored: false,
+  showHidden: true,
+  showIgnored: true,
 };
+
+/** Version written to settings.json; bumped when defaults need a one-time migration. */
+export const SETTINGS_VERSION = 2;
 
 /** localStorage key used by M1 for explorer options; migrated into settings.json. */
 const LEGACY_KEY = "pantala-settings-v1";
@@ -98,7 +101,7 @@ export function parseSettings(raw: unknown): EditorSettings {
 }
 
 export function serializeSettings(settings: EditorSettings): string {
-  return JSON.stringify(settings, null, 2) + "\n";
+  return JSON.stringify({ settingsVersion: SETTINGS_VERSION, ...settings }, null, 2) + "\n";
 }
 
 /** Read-only view of the settings for the explorer tree (kept separate from editor options). */

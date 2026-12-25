@@ -1,3 +1,6 @@
+import { EyeIcon, FileDiffIcon, GitBranchIcon } from "@hugeicons/core-free-icons";
+
+import { UiIcon } from "./icons";
 import { languageLabel } from "../lib/languages";
 import { activeRootOf } from "../lib/project";
 import { repoForPath, useGit } from "../stores/git";
@@ -81,18 +84,7 @@ export function StatusBar() {
               }}
               className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-panel-2 hover:text-ink"
             >
-              <svg
-                viewBox="0 0 16 16"
-                className="h-3 w-3 shrink-0 text-accent"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-              >
-                <circle cx="4.5" cy="3.5" r="1.5" />
-                <circle cx="4.5" cy="12.5" r="1.5" />
-                <circle cx="11.5" cy="6" r="1.5" />
-                <path d="M4.5 5v6M6 6h2.5a3 3 0 0 0 3-3" />
-              </svg>
+              <UiIcon icon={GitBranchIcon} size={13} strokeWidth={1.7} className="shrink-0 text-accent" />
               <span className="max-w-40 truncate">{repo.detached ? `HEAD@${repo.branch}` : repo.branch}</span>
               {repo.upstream && (
                 <span className="font-mono text-[10px] text-muted">
@@ -111,15 +103,7 @@ export function StatusBar() {
               }}
               className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-panel-2 hover:text-ink"
             >
-              <svg
-                viewBox="0 0 16 16"
-                className="h-3 w-3 shrink-0"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-              >
-                <path d="M3 4.5h10M3 8h10M3 11.5h6" />
-              </svg>
+              <UiIcon icon={FileDiffIcon} size={13} strokeWidth={1.6} className="shrink-0" />
               <span className={changeCount > 0 ? "text-accent-2" : ""}>
                 {changeCount > 0 ? `${changeCount} 个更改` : "无更改"}
               </span>
@@ -132,16 +116,7 @@ export function StatusBar() {
                 onClick={openReview}
                 className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-panel-2 hover:text-ink"
               >
-                <svg
-                  viewBox="0 0 16 16"
-                  className="h-3 w-3 shrink-0"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                >
-                  <path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4z" />
-                  <circle cx="8" cy="8" r="1.8" />
-                </svg>
+                <UiIcon icon={EyeIcon} size={13} strokeWidth={1.6} className="shrink-0" />
                 <span>审阅</span>
               </button>
             )}

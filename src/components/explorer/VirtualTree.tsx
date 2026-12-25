@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Cancel01Icon, ChevronRightIcon, FileAddIcon, FolderAddIcon } from "@hugeicons/core-free-icons";
 
+import { FileGlyph } from "../FileIcon";
+import { UiIcon } from "../icons";
 import { activeRootOf } from "../../lib/project";
 import type { DirEntry } from "../../lib/tauri";
 import { useWorkspace, type RootFolder } from "../../stores/workspace";
@@ -25,40 +28,14 @@ interface VirtualTreeProps {
   onRemoveRoot: (root: RootFolder) => void;
 }
 
-function fileDotColor(name: string): string {
-  const ext = name.split(".").pop()?.toLowerCase() ?? "";
-  switch (ext) {
-    case "js":
-    case "mjs":
-    case "cjs":
-    case "jsx":
-      return "#f0c94a";
-    case "ts":
-    case "tsx":
-      return "#5aa2f0";
-    case "json":
-      return "#e8a33d";
-    case "html":
-    case "htm":
-    case "css":
-      return "#e8775a";
-    case "md":
-    case "markdown":
-      return "#8b98b8";
-    default:
-      return "#5b6472";
-  }
-}
-
 function Chevron({ open }: { open: boolean }) {
   return (
-    <svg
-      viewBox="0 0 16 16"
-      className={`h-3 w-3 shrink-0 text-muted transition-transform ${open ? "rotate-90" : ""}`}
-      fill="currentColor"
-    >
-      <path d="M6 3.5 10.5 8 6 12.5z" />
-    </svg>
+    <UiIcon
+      icon={ChevronRightIcon}
+      size={12}
+      strokeWidth={1.9}
+      className={`shrink-0 text-muted transition-transform ${open ? "rotate-90" : ""}`}
+    />
   );
 }
 
@@ -227,21 +204,13 @@ export function VirtualTree({
                 </button>
                 <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
                   <IconButton title="新建文件" onClick={() => onNewFile(row.root.path)}>
-                    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4">
-                      <path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6L9 2z" />
-                      <path d="M9 2v4h4M8 8v4M6 10h4" />
-                    </svg>
+                    <UiIcon icon={FileAddIcon} size={14} strokeWidth={1.6} />
                   </IconButton>
                   <IconButton title="新建文件夹" onClick={() => onNewFolder(row.root.path)}>
-                    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4">
-                      <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.7l1.3 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z" />
-                      <path d="M8 7v3.5M6.25 8.75h3.5" />
-                    </svg>
+                    <UiIcon icon={FolderAddIcon} size={14} strokeWidth={1.6} />
                   </IconButton>
                   <IconButton title="关闭项目" onClick={() => onRemoveRoot(row.root)}>
-                    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-                      <path d="M4 4l8 8M12 4l-8 8" />
-                    </svg>
+                    <UiIcon icon={Cancel01Icon} size={14} strokeWidth={1.7} />
                   </IconButton>
                 </div>
               </div>
@@ -281,6 +250,7 @@ export function VirtualTree({
                 className="flex w-full items-center gap-1.5 pr-2 text-left text-[13px] text-ink hover:bg-panel-2"
               >
                 <Chevron open={open} />
+                <FileGlyph name={row.entry.name} isDir open={open} />
                 <span className="truncate">{row.entry.name}</span>
               </button>
             );
@@ -302,14 +272,11 @@ export function VirtualTree({
                   e.clientY,
                 );
               }}
-              className={`flex w-full items-center gap-2 pr-2 text-left text-[13px] ${
+              className={`flex w-full items-center gap-1.5 pr-2 text-left text-[13px] ${
                 active ? "bg-panel-2 text-ink" : "text-muted hover:bg-panel-2 hover:text-ink"
               }`}
             >
-              <span
-                className="h-1.5 w-1.5 shrink-0 rounded-[2px]"
-                style={{ backgroundColor: fileDotColor(row.entry.name) }}
-              />
+              <FileGlyph name={row.entry.name} isDir={false} />
               <span className="truncate">{row.entry.name}</span>
             </button>
           );

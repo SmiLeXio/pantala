@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDownToLineIcon,
+  ArrowUpRight01Icon,
+  Cancel01Icon,
+  Layout2ColumnIcon,
+  Menu01Icon,
+  MinusSignIcon,
+  PencilEdit02Icon,
+  Undo02Icon,
+} from "@hugeicons/core-free-icons";
 
+import { UiIcon } from "../icons";
 import {
   buildHunkPatch,
   buildSplitRows,
@@ -177,9 +188,7 @@ function HunkHeader({
               onClick={() => onStage(index)}
               className={actionClass}
             >
-              <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
-                <path d="M8 3v10M3.5 8.5L8 13l4.5-4.5" />
-              </svg>
+              <UiIcon icon={ArrowDownToLineIcon} size={14} strokeWidth={1.7} />
             </button>
             <button
               type="button"
@@ -189,10 +198,7 @@ function HunkHeader({
               onClick={() => onDiscard(index)}
               className={actionClass}
             >
-              <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2" />
-                <path d="M3.2 2.8v2.7h2.7" />
-              </svg>
+              <UiIcon icon={Undo02Icon} size={14} strokeWidth={1.7} />
             </button>
           </>
         )}
@@ -205,9 +211,7 @@ function HunkHeader({
             onClick={() => onStage(index)}
             className={actionClass}
           >
-            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M3 8h10" />
-            </svg>
+            <UiIcon icon={MinusSignIcon} size={14} strokeWidth={1.8} />
           </button>
         )}
         {showOpenEdit && (
@@ -218,10 +222,7 @@ function HunkHeader({
             onClick={() => onOpenEdit(hunk)}
             className={actionClass}
           >
-            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M9.5 2.5h4v4M13.5 2.5L7 9" />
-              <path d="M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3" />
-            </svg>
+            <UiIcon icon={ArrowUpRight01Icon} size={14} strokeWidth={1.7} />
           </button>
         )}
       </span>
@@ -446,9 +447,7 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
               if (editing) setEditing(false);
             }}
           >
-            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4">
-              <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
-            </svg>
+            <UiIcon icon={Menu01Icon} size={16} strokeWidth={1.6} />
           </IconButton>
           <IconButton
             label="并排视图"
@@ -457,10 +456,7 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
             active={split && !editingNow}
             onClick={() => setSplit(true)}
           >
-            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4">
-              <rect x="2" y="2.5" width="12" height="11" rx="1.2" />
-              <path d="M8 2.5v11" />
-            </svg>
+            <UiIcon icon={Layout2ColumnIcon} size={16} strokeWidth={1.6} />
           </IconButton>
           {canEdit && (
             <IconButton
@@ -471,9 +467,7 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
               disabled={!loaded || isBinary || !!busy}
               onClick={toggleEditing}
             >
-              <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4">
-                <path d="M11.3 2.3l2.4 2.4L5.2 13.2l-3.1.7.7-3.1z" />
-              </svg>
+              <UiIcon icon={PencilEdit02Icon} size={16} strokeWidth={1.6} />
             </IconButton>
           )}
           {editingNow && (
@@ -483,15 +477,11 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
               disabled={!editDirty || !!busy}
               onClick={() => void saveEdits()}
             >
-              <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M8 2.5v7M5.2 6.8L8 9.6l2.8-2.8M2.8 12.8h10.4" />
-              </svg>
+              <UiIcon icon={ArrowDownToLineIcon} size={16} strokeWidth={1.7} />
             </IconButton>
           )}
           <IconButton label="关闭差异" title="关闭差异 (Esc)" onClick={close}>
-            <svg viewBox="0 0 16 16" className="ml-0.5 h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
+            <UiIcon icon={Cancel01Icon} size={16} strokeWidth={1.7} />
           </IconButton>
         </div>
       </div>

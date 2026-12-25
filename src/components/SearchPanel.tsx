@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
+import { Cancel01Icon, ChevronDownIcon, Search01Icon, SquareIcon } from "@hugeicons/core-free-icons";
 
+import { UiIcon } from "./icons";
 import { gotoLineInPane } from "../lib/editorStates";
 import { useSearch, type ContentSearchMatch } from "../stores/search";
 import { useWorkspace } from "../stores/workspace";
@@ -48,12 +50,14 @@ export function SearchPanel() {
   const focusToken = useSearch((s) => s.focusToken);
   const collapsed = useSearch((s) => s.collapsed);
   const roots = useWorkspace((s) => s.roots);
-  const settings = useWorkspace((s) => s.settings);
   const sidebarVisible = useWorkspace((s) => s.sidebarVisible);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const options = { showHidden: settings.showHidden, showIgnored: settings.showIgnored };
+  // Content search always honours ignore rules and skips hidden folders so a
+  // node_modules-sized tree cannot stall the streamed search. The explorer is
+  // controlled separately by showHidden / showIgnored.
+  const options = { showHidden: false, showIgnored: false };
   const rootPaths = roots.map((r) => r.path);
 
   useEffect(() => {
@@ -137,9 +141,7 @@ export function SearchPanel() {
               onClick={() => useSearch.getState().setQuery("")}
               className="absolute top-1/2 right-1.5 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
             >
-              <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.6">
-                <path d="M4 4l8 8M12 4l-8 8" />
-              </svg>
+              <UiIcon icon={Cancel01Icon} size={12} strokeWidth={1.8} />
             </button>
           )}
         </div>
@@ -184,9 +186,7 @@ export function SearchPanel() {
                 onClick={() => useSearch.getState().cancel()}
                 className="flex h-6 w-6 items-center justify-center rounded border border-line text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
               >
-                <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="currentColor">
-                  <rect x="4" y="4" width="8" height="8" rx="1" />
-                </svg>
+                <UiIcon icon={SquareIcon} size={13} strokeWidth={2.2} />
               </button>
             ) : (
               <button
@@ -196,10 +196,7 @@ export function SearchPanel() {
                 onClick={run}
                 className="flex h-6 w-6 items-center justify-center rounded border border-line text-muted hover:bg-panel-2 hover:text-ink"
               >
-                <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <circle cx="7" cy="7" r="4.2" />
-                  <path d="M10.2 10.2L14 14" />
-                </svg>
+                <UiIcon icon={Search01Icon} size={14} strokeWidth={1.7} />
               </button>
             )}
           </div>
@@ -255,15 +252,12 @@ export function SearchPanel() {
                 title={file.path}
                 className="flex w-full items-center gap-1.5 px-2 py-1 text-left hover:bg-panel-2"
               >
-                <svg
-                  viewBox="0 0 16 16"
-                  className={`h-3 w-3 shrink-0 text-muted transition-transform ${isCollapsed ? "-rotate-90" : ""}`}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                >
-                  <path d="M4 6l4 4 4-4" />
-                </svg>
+                <UiIcon
+                  icon={ChevronDownIcon}
+                  size={12}
+                  strokeWidth={1.8}
+                  className={`shrink-0 text-muted transition-transform ${isCollapsed ? "-rotate-90" : ""}`}
+                />
                 <span className="min-w-0 truncate text-[12px] font-medium text-ink">
                   {file.name}
                 </span>

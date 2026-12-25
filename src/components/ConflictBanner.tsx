@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { Alert02Icon } from "@hugeicons/core-free-icons";
+
+import { UiIcon } from "./icons";
 
 import { gotoLineInPane } from "../lib/editorStates";
 import { repoForPath, useGit } from "../stores/git";
@@ -84,10 +87,7 @@ export function ConflictBanner({ paneId }: { paneId: PaneId }) {
           : "border-red-500/35 bg-red-500/10 text-red-300"
       }`}
     >
-      <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5">
-        <path d="M8 2.2l6 10.8H2z" />
-        <path d="M8 6.2v3.2M8 11.5v.1" />
-      </svg>
+      <UiIcon icon={Alert02Icon} size={14} strokeWidth={1.7} className="shrink-0" />
       {resolved ? (
         <span>冲突标记已清除。确认内容无误后，标记为已解决以暂存文件。</span>
       ) : (

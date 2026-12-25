@@ -1,4 +1,7 @@
 import { useState, type DragEvent } from "react";
+import { PanelRightCloseIcon } from "@hugeicons/core-free-icons";
+
+import { UiIcon } from "../icons";
 
 import type { PaneId } from "../../lib/editorStates";
 import { rootForPath } from "../../lib/project";
@@ -175,11 +178,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
           aria-label="关闭分栏"
           className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-ink"
         >
-          <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.3">
-            <rect x="2" y="3" width="12" height="10" rx="1.5" />
-            <path d="M8 3v10" />
-            <path d="M4.5 6l1.5 2-1.5 2" />
-          </svg>
+          <UiIcon icon={PanelRightCloseIcon} size={16} strokeWidth={1.6} />
         </button>
       )}
     </div>

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Cancel01Icon, Delete02Icon, PencilEdit02Icon, PlusSignIcon } from "@hugeicons/core-free-icons";
 
+import { UiIcon } from "../icons";
 import { fuzzyMatch } from "../../lib/fuzzy";
 import { useGit } from "../../stores/git";
 
@@ -153,9 +155,7 @@ export function BranchPanel() {
             onClick={() => setBranchPanelOpen(false)}
             className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
           >
-            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
+            <UiIcon icon={Cancel01Icon} size={16} strokeWidth={1.7} />
           </button>
         </div>
 
@@ -203,9 +203,7 @@ export function BranchPanel() {
             onClick={() => void submitCreate()}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-accent text-[#1a1405] hover:bg-accent-2 disabled:opacity-60"
           >
-            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M8 3.2v9.6M3.2 8h9.6" />
-            </svg>
+            <UiIcon icon={PlusSignIcon} size={16} strokeWidth={1.8} />
           </button>
         </div>
 
@@ -289,9 +287,7 @@ export function BranchPanel() {
                     }}
                     className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted opacity-0 group-hover:opacity-100 hover:bg-panel-2 hover:text-ink"
                   >
-                    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4">
-                      <path d="M11.3 2.3l2.4 2.4L5.2 13.2l-3.1.7.7-3.1z" />
-                    </svg>
+                    <UiIcon icon={PencilEdit02Icon} size={14} strokeWidth={1.6} />
                   </button>
                   {!b.current && (
                     <button
@@ -304,10 +300,7 @@ export function BranchPanel() {
                       }}
                       className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-red-400 opacity-0 group-hover:opacity-100 hover:bg-panel-2"
                     >
-                      <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4">
-                        <path d="M3 4.5h10M6 4.5V3.2c0-.4.3-.7.7-.7h2.6c.4 0 .7.3.7.7v1.3M4.5 4.5l.6 8.2c0 .4.4.8.8.8h4.2c.4 0 .8-.4.8-.8l.6-8.2" />
-                        <path d="M6.8 7v4M9.2 7v4" />
-                      </svg>
+                      <UiIcon icon={Delete02Icon} size={14} strokeWidth={1.6} />
                     </button>
                   )}
                 </>

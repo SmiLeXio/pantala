@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Cancel01Icon, Copy01Icon, MinusSignIcon, SquareIcon } from "@hugeicons/core-free-icons";
 
 import { ProjectTabs } from "./ProjectTabs";
+import { UiIcon } from "./icons";
 
 type ResizeDirection =
   | "East"
@@ -124,9 +126,7 @@ export function TitleBar() {
           onClick={minimize}
           className="flex h-7 w-9 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-ink"
         >
-          <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
-            <path d="M3 8.5h10" />
-          </svg>
+          <UiIcon icon={MinusSignIcon} size={14} strokeWidth={1.5} />
         </button>
         <button
           type="button"
@@ -136,14 +136,9 @@ export function TitleBar() {
           className="flex h-7 w-9 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-ink"
         >
           {maximized ? (
-            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
-              <rect x="2.5" y="5" width="8" height="8" rx="0.8" />
-              <path d="M5.5 5V3.2c0-.4.3-.7.7-.7h6.1c.4 0 .7.3.7.7v6.1c0 .4-.3.7-.7.7H12" />
-            </svg>
+            <UiIcon icon={Copy01Icon} size={13} strokeWidth={1.5} />
           ) : (
-            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
-              <rect x="3" y="3" width="10" height="10" rx="0.8" />
-            </svg>
+            <UiIcon icon={SquareIcon} size={13} strokeWidth={1.5} />
           )}
         </button>
         <button
@@ -153,9 +148,7 @@ export function TitleBar() {
           onClick={closeWindow}
           className="flex h-7 w-9 items-center justify-center rounded-md text-muted hover:bg-[#e81123] hover:text-white"
         >
-          <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
-            <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
-          </svg>
+          <UiIcon icon={Cancel01Icon} size={15} strokeWidth={1.5} />
         </button>
       </div>
     </header>

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { FolderAddIcon, Settings01Icon } from "@hugeicons/core-free-icons";
 
+import { UiIcon } from "../icons";
 import { fuzzyMatch } from "../../lib/fuzzy";
 import { activeRootOf } from "../../lib/project";
 import { copyText, formatError, revealInExplorer, type DirEntry } from "../../lib/tauri";
@@ -352,10 +354,7 @@ export function Sidebar() {
             aria-label="打开项目文件夹"
             className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
           >
-            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4">
-              <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.7l1.3 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z" />
-              <path d="M8 7v3.5M6.25 8.75h3.5" />
-            </svg>
+            <UiIcon icon={FolderAddIcon} size={16} />
           </button>
           <button
             type="button"
@@ -364,10 +363,7 @@ export function Sidebar() {
             aria-label="资源管理器设置"
             className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
           >
-            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.3">
-              <circle cx="8" cy="8" r="2.2" />
-              <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" />
-            </svg>
+            <UiIcon icon={Settings01Icon} size={16} />
           </button>
         </div>
       </div>

@@ -18,6 +18,7 @@ import {
   loadLegacySettings,
   parseSettings,
   serializeSettings,
+  SETTINGS_VERSION,
   type EditorSettings,
 } from "../lib/settings";
 import {
@@ -459,7 +460,17 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           return;
         }
         try {
-          set({ settings: parseSettings(JSON.parse(text)) });
+          const raw = JSON.parse(text) as unknown;
+          const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+          if (data.settingsVersion === SETTINGS_VERSION) {
+            set({ settings: parseSettings(data) });
+          } else {
+            // Older versions hid dotfiles and gitignored entries by default, which
+            // made the explorer look incomplete. Migrate existing installs once.
+            const settings = parseSettings({ ...data, showHidden: true, showIgnored: true });
+            set({ settings });
+            void writeFileAtomic(path, serializeSettings(settings), "utf-8", "\n").catch(() => {});
+          }
         } catch (err) {
           set({ settings: DEFAULT_SETTINGS });
           get().setStatus({

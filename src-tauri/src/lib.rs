@@ -1,6 +1,7 @@
 mod commands;
 
 use tauri::Manager;
+use tauri::webview::{PermissionKind, PermissionResponse};
 
 use commands::clipboard::copy_to_clipboard;
 use commands::fs::{
@@ -21,6 +22,12 @@ use commands::watch::{set_watch_roots, unwatch_dir, watch_dir, WatchState};
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // The app is a local editor; its own paste/copy paths need clipboard read
+        // without WebView2 showing a browser permission prompt every time.
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::ClipboardRead => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
         .setup(|app| {
             app.manage(SearchState::default());
             app.manage(WatchState::new(app.handle().clone()));

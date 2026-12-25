@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { Cancel01Icon, EyeIcon } from "@hugeicons/core-free-icons";
 
+import { UiIcon } from "../icons";
 import type { GitChange, GitDiffMode, GitRepoStatus } from "../../lib/tauri";
 import { baseName, dirName, useGit } from "../../stores/git";
 import { DiffView } from "./DiffView";
@@ -131,16 +133,7 @@ export function ReviewView() {
       aria-label="审阅模式"
     >
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
-        <svg
-          viewBox="0 0 16 16"
-          className="h-4 w-4 shrink-0 text-accent"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-        >
-          <path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4z" />
-          <circle cx="8" cy="8" r="1.8" />
-        </svg>
+        <UiIcon icon={EyeIcon} size={16} strokeWidth={1.6} className="shrink-0 text-accent" />
         <span className="shrink-0 text-[13px] font-medium text-ink">审阅模式</span>
         <span className="min-w-0 truncate text-[11px] text-muted">
           {repoName}
@@ -159,9 +152,7 @@ export function ReviewView() {
           onClick={closeReview}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
         >
-          <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
+          <UiIcon icon={Cancel01Icon} size={16} strokeWidth={1.7} />
         </button>
       </div>
 

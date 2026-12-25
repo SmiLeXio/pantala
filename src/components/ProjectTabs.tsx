@@ -1,3 +1,6 @@
+import { Cancel01Icon, PlusSignIcon } from "@hugeicons/core-free-icons";
+
+import { UiIcon } from "./icons";
 import { activeRootOf, projectInitials } from "../lib/project";
 import { useWorkspace } from "../stores/workspace";
 
@@ -63,9 +66,7 @@ export function ProjectTabs() {
                   selected ? "opacity-60" : "opacity-0 group-hover:opacity-60"
                 } hover:opacity-100`}
               >
-                <svg viewBox="0 0 16 16" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="1.8">
-                  <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
-                </svg>
+                <UiIcon icon={Cancel01Icon} size={10} strokeWidth={2} />
               </button>
             </div>
           );
@@ -78,9 +79,7 @@ export function ProjectTabs() {
         onClick={() => void addRootDialog()}
         className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-ink"
       >
-        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
-          <path d="M8 3v10M3 8h10" />
-        </svg>
+        <UiIcon icon={PlusSignIcon} size={15} strokeWidth={1.7} />
       </button>
     </div>
   );

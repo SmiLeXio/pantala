@@ -1,4 +1,8 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Alert02Icon } from "@hugeicons/core-free-icons";
+
+import { UiIcon } from "./icons";
+import { copyText } from "../lib/tauri";
 
 interface Props {
   children: ReactNode;
@@ -31,10 +35,7 @@ export class ErrorBoundary extends Component<Props, State> {
         className="flex h-screen w-screen flex-col items-center justify-center gap-4 bg-bg px-8 text-ink"
       >
         <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500/15 text-red-400">
-          <svg viewBox="0 0 16 16" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <path d="M8 2.2l6 10.8H2z" />
-            <path d="M8 6.2v3.2M8 11.5v.1" />
-          </svg>
+          <UiIcon icon={Alert02Icon} size={20} strokeWidth={1.6} />
         </div>
         <h1 className="text-base font-medium">界面遇到错误</h1>
         <p className="max-w-md text-center text-[13px] leading-relaxed text-muted">
@@ -48,7 +49,7 @@ export class ErrorBoundary extends Component<Props, State> {
             type="button"
             aria-label="复制错误信息"
             onClick={() => {
-              void navigator.clipboard?.writeText(detail).catch(() => {});
+              void copyText(detail).catch(() => {});
             }}
             className="rounded border border-line px-3 py-1.5 text-muted hover:bg-panel hover:text-ink"
           >

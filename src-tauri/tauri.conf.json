@@ -16,6 +16,7 @@
         "title": "Pantala",
         "width": 1280,
         "height": 820,
+        "center": true,
         "minWidth": 720,
         "minHeight": 480,
         "theme": "Dark",
