@@ -51,7 +51,8 @@ body {
 }
 
 /* Editor area selects text normally even though app chrome disables selection */
-.cm-editor {
+.cm-editor,
+.terminal-host {
   user-select: text;
 }
 
@@ -59,6 +60,19 @@ body {
 body.col-resizing,
 body.col-resizing * {
   cursor: col-resize !important;
+}
+
+body.row-resizing,
+body.row-resizing * {
+  cursor: row-resize !important;
+}
+
+/* Embedded terminal: let xterm fill its host and use the panel's background. */
+.terminal-host .xterm {
+  height: 100%;
+}
+.terminal-host .xterm .xterm-viewport {
+  background-color: transparent !important;
 }
 
 /* Keep the stylesheet referenced so Tailwind always emits base utilities used above */

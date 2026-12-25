@@ -230,6 +230,23 @@ export const gitStatus = async (repo: string): Promise<GitRepoStatus> => {
 
 export const gitBranches = (repo: string) => invoke<GitBranch[]>("git_branches", { repo });
 
+export interface GitWorktree {
+  path: string;
+  branch: string | null;
+  head: string;
+  detached: boolean;
+  bare: boolean;
+  locked: boolean;
+  prunable: boolean;
+  main: boolean;
+  current: boolean;
+}
+
+export const gitWorktrees = (repo: string) => invoke<GitWorktree[]>("git_worktrees", { repo });
+
+export const gitWorktreeAdd = (repo: string, name: string, base?: string | null) =>
+  invoke<string>("git_worktree_add", { repo, name, base: base ?? null });
+
 export const gitCheckout = (repo: string, name: string, dirtyMode?: "carry" | "stash") =>
   invoke<string>("git_checkout", { repo, name, dirtyMode: dirtyMode ?? null });
 
@@ -250,7 +267,17 @@ export const gitApplyPatch = (repo: string, patch: string, cached: boolean, reve
 export const gitAbortOperation = (repo: string) =>
   invoke<string>("git_abort_operation", { repo });
 
-export const openTerminal = (path: string) => invoke<void>("open_terminal", { path });
+// Embedded terminal (PTY sessions bridged through events).
+export const terminalOpen = (cwd: string, cols: number, rows: number) =>
+  invoke<number>("terminal_open", { cwd, cols, rows });
+
+export const terminalWrite = (id: number, data: string) =>
+  invoke<void>("terminal_write", { id, data });
+
+export const terminalResize = (id: number, cols: number, rows: number) =>
+  invoke<void>("terminal_resize", { id, cols, rows });
+
+export const terminalClose = (id: number) => invoke<void>("terminal_close", { id });
 
 export const gitUnstage = (repo: string, paths: string[]) =>
   invoke<void>("git_unstage", { repo, paths });

@@ -55,6 +55,25 @@ pub struct GitBranch {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GitWorktree {
+    /// Absolute folder path of the worktree (main or linked).
+    pub path: String,
+    /// Checked-out branch name, or `None` when HEAD is detached / bare.
+    pub branch: Option<String>,
+    /// Abbreviated HEAD commit id.
+    pub head: String,
+    pub detached: bool,
+    pub bare: bool,
+    pub locked: bool,
+    pub prunable: bool,
+    /// True for the primary worktree (the one containing `.git`).
+    pub main: bool,
+    /// True when this worktree is the repository `repo` was opened from.
+    pub current: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GitCommit {
     pub hash: String,
     pub short_hash: String,
@@ -624,6 +643,176 @@ pub async fn git_branches(repo: String) -> Result<Vec<GitBranch>, AppError> {
         }
     }
     Ok(branches)
+}
+
+fn canonical_or_norm(path: &str) -> String {
+    match std::fs::canonicalize(path) {
+        Ok(p) => p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase(),
+        Err(_) => native_path(path)
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase(),
+    }
+}
+
+fn parse_worktrees(text: &str, repo: &str) -> Vec<GitWorktree> {
+    let current = canonical_or_norm(repo);
+    let mut out: Vec<GitWorktree> = Vec::new();
+    let mut path = String::new();
+    let mut head = String::new();
+    let mut branch: Option<String> = None;
+    let mut detached = false;
+    let mut bare = false;
+    let mut locked = false;
+    let mut prunable = false;
+
+    let mut flush = |path: &mut String,
+                     head: &mut String,
+                     branch: &mut Option<String>,
+                     detached: &mut bool,
+                     bare: &mut bool,
+                     locked: &mut bool,
+                     prunable: &mut bool| {
+        if path.is_empty() {
+            return;
+        }
+        let is_main = out.is_empty();
+        let short: String = head.chars().take(7).collect();
+        let is_current = canonical_or_norm(path) == current;
+        out.push(GitWorktree {
+            path: native_path(path),
+            branch: branch.take(),
+            head: short,
+            detached: *detached,
+            bare: *bare,
+            locked: *locked,
+            prunable: *prunable,
+            main: is_main,
+            current: is_current,
+        });
+        path.clear();
+        head.clear();
+        *detached = false;
+        *bare = false;
+        *locked = false;
+        *prunable = false;
+    };
+
+    for line in text.lines().chain(std::iter::once("")) {
+        if line.trim().is_empty() {
+            flush(
+                &mut path,
+                &mut head,
+                &mut branch,
+                &mut detached,
+                &mut bare,
+                &mut locked,
+                &mut prunable,
+            );
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("worktree ") {
+            path = rest.trim().to_string();
+        } else if let Some(rest) = line.strip_prefix("HEAD ") {
+            head = rest.trim().to_string();
+        } else if let Some(rest) = line.strip_prefix("branch ") {
+            let ref_name = rest.trim();
+            branch = Some(ref_name.strip_prefix("refs/heads/").unwrap_or(ref_name).to_string());
+        } else if line == "detached" {
+            detached = true;
+        } else if line == "bare" {
+            bare = true;
+        } else if line == "locked" || line.starts_with("locked ") {
+            locked = true;
+        } else if line == "prunable" || line.starts_with("prunable ") {
+            prunable = true;
+        }
+    }
+    out
+}
+
+/// List every worktree registered for the repository containing `repo`.
+#[tauri::command]
+pub async fn git_worktrees(repo: String) -> Result<Vec<GitWorktree>, AppError> {
+    let out = git_ok(&repo, &["worktree", "list", "--porcelain"], "读取工作树")?;
+    Ok(parse_worktrees(&out.stdout, &repo))
+}
+
+fn validate_worktree_name(name: &str) -> Result<String, AppError> {
+    let name = validate_branch_name(name)?;
+    if name.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])
+        || name.contains("..")
+        || name.contains("//")
+        || name.starts_with('/')
+        || name.ends_with('/')
+        || name.ends_with('.')
+        || name == "."
+    {
+        return Err(GitError::new("工作树名称包含无效字符"));
+    }
+    Ok(name)
+}
+
+/// Create a linked worktree for `repo`. If a local branch named `name` already
+/// exists it is checked out in the new worktree; otherwise a new branch `name` is
+/// created from `base` (defaults to HEAD).
+#[tauri::command]
+pub async fn git_worktree_add(
+    app: tauri::AppHandle,
+    repo: String,
+    name: String,
+    base: Option<String>,
+) -> Result<String, AppError> {
+    use tauri::Manager;
+    let name = validate_worktree_name(&name)?;
+    let base = base.unwrap_or_default().trim().to_string();
+    if base.starts_with('-') {
+        return Err(GitError::new("基准分支无效"));
+    }
+
+    let list_out = git_ok(&repo, &["worktree", "list", "--porcelain"], "读取工作树")?;
+    let existing = parse_worktrees(&list_out.stdout, &repo);
+    let main_path = existing
+        .first()
+        .map(|w| w.path.clone())
+        .unwrap_or_else(|| repo.clone());
+    let repo_name = Path::new(&main_path)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "repo".to_string());
+
+    let app_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| AppError::new("git.worktree", format!("无法确定工作树目录：{}", e)))?;
+    let folder = name.replace(['/', '\\'], "-");
+    let target = app_dir.join("worktrees").join(&repo_name).join(&folder);
+    if target.exists() {
+        let msg = format!("工作树目录已存在：{}", target.display());
+        return Err(GitError::new(&msg));
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| AppError {
+            code: "git.worktree".to_string(),
+            message: "无法创建工作树目录".to_string(),
+            detail: Some(e.to_string()),
+        })?;
+    }
+    let target_str = target.to_string_lossy().into_owned();
+
+    let local_exists = local_branch_exists(&repo, &name);
+    if local_exists {
+        git_ok(&repo, &["worktree", "add", &target_str, &name], "新建工作树")?;
+    } else {
+        let base_ref = if base.is_empty() { "HEAD" } else { base.as_str() };
+        git_ok(
+            &repo,
+            &["worktree", "add", "-b", &name, &target_str, base_ref],
+            "新建工作树",
+        )?;
+    }
+    Ok(native_path(&target_str))
 }
 
 fn do_switch(repo: &str, name: &str) -> Result<String, AppError> {

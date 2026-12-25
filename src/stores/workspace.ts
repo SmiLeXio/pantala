@@ -12,6 +12,7 @@ import {
   type PaneId,
 } from "../lib/editorStates";
 import { loadSession, saveSession } from "../lib/session";
+import { useTerminals } from "./terminal";
 import { isPerfRequested, perfMark, perfStat } from "../lib/perf";
 import {
   DEFAULT_SETTINGS,
@@ -27,7 +28,6 @@ import {
   deletePath,
   formatError,
   listDir,
-  openTerminal as openExternalTerminal,
   pickFolders,
   readFile,
   renamePath,
@@ -570,11 +570,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         state.setStatus({ kind: "error", text: "没有可打开终端的工作区目录" });
         return;
       }
-      try {
-        await openExternalTerminal(target);
-      } catch (err) {
-        get().setStatus({ kind: "error", text: formatError(err) });
-      }
+      // Embedded terminal: show the dock for this project (or hide it when its tab is active).
+      await useTerminals.getState().openForProject(target);
     },
 
     toggleSidebar() {

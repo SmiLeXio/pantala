@@ -30,7 +30,7 @@ const GROUPS: ShortcutGroup[] = [
       { keys: "Ctrl+B", description: "显示 / 隐藏侧栏" },
       { keys: "Ctrl+Shift+E", description: "切换到资源管理器" },
       { keys: "Ctrl+Shift+G", description: "切换到源代码管理" },
-      { keys: "Ctrl+`", description: "在外部终端打开当前目录" },
+      { keys: "Ctrl+`", description: "显示 / 隐藏底部终端面板" },
       { keys: "F1", description: "打开本快捷键列表" },
     ],
   },

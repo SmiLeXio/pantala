@@ -1,45 +1,119 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Cancel01Icon, Delete02Icon, PencilEdit02Icon, PlusSignIcon } from "@hugeicons/core-free-icons";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+import {
+  Cancel01Icon,
+  CheckIcon,
+  Delete02Icon,
+  FolderGit2Icon,
+  GitBranchIcon,
+  PencilEdit02Icon,
+  PlusSignIcon,
+  Search01Icon,
+} from "@hugeicons/core-free-icons";
 
 import { UiIcon } from "../icons";
 import { fuzzyMatch } from "../../lib/fuzzy";
 import { useGit } from "../../stores/git";
+import type { GitBranch, GitWorktree } from "../../lib/tauri";
+import { useWorkspace } from "../../stores/workspace";
 
+type CreateMode = { kind: "worktree"; base: string } | { kind: "branch" } | null;
+
+type ItemKind =
+  | "create-worktree"
+  | "create-branch"
+  | "prompt-worktree"
+  | "prompt-branch"
+  | "worktree"
+  | "branch";
+
+interface PaletteItem {
+  key: string;
+  kind: ItemKind;
+  section: "create" | "worktree" | "branch" | "remote";
+  label: string;
+  name?: string;
+  base?: string | null;
+  disabled?: boolean;
+  wt?: GitWorktree;
+  branch?: GitBranch;
+  usedBy?: GitWorktree;
+}
+
+function normPath(path: string): string {
+  return path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+function worktreeName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() || path;
+}
+
+function SectionHeader({ children }: { children: ReactNode }) {
+  return (
+    <p className="px-2 pt-2.5 pb-1 text-[10.5px] font-semibold tracking-wider text-muted uppercase">
+      {children}
+    </p>
+  );
+}
+
+/**
+ * Zed-style worktree / branch switcher. Opens as a floating palette above the
+ * bottom bar: lists worktrees and branches, filters as you type, and creates a
+ * new worktree or branch from the typed name.
+ */
 export function BranchPanel() {
   const open = useGit((s) => s.branchPanelOpen);
   const repo = useGit((s) => s.activeRepo);
   const repos = useGit((s) => s.repos);
   const branches = useGit((s) => s.branches);
   const branchesRepo = useGit((s) => s.branchesRepo);
+  const worktrees = useGit((s) => s.worktrees);
+  const worktreesRepo = useGit((s) => s.worktreesRepo);
   const busy = useGit((s) => s.busy);
   const notice = useGit((s) => s.notice);
   const loadBranches = useGit((s) => s.loadBranches);
+  const loadWorktrees = useGit((s) => s.loadWorktrees);
+  const clearNotice = useGit((s) => s.clearNotice);
   const setBranchPanelOpen = useGit((s) => s.setBranchPanelOpen);
   const checkout = useGit((s) => s.checkout);
   const createBranch = useGit((s) => s.createBranch);
   const renameBranch = useGit((s) => s.renameBranch);
   const deleteBranch = useGit((s) => s.deleteBranch);
+  const createWorktree = useGit((s) => s.createWorktree);
 
   const [filter, setFilter] = useState("");
-  const [newName, setNewName] = useState("");
+  const [createMode, setCreateMode] = useState<CreateMode>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const [renaming, setRenaming] = useState<{ oldName: string; value: string } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ name: string } | null>(null);
   const [pendingCheckout, setPendingCheckout] = useState<{ name: string } | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-  const filterRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setFilter("");
-    setNewName("");
+    setCreateMode(null);
+    setSelectedIndex(0);
     setRenaming(null);
     setPendingDelete(null);
     setPendingCheckout(null);
     setLocalError(null);
-    if (repo) void loadBranches(repo);
-    const el = filterRef.current;
+    clearNotice();
+    if (repo) {
+      void loadBranches(repo);
+      void loadWorktrees(repo);
+    }
+    const el = inputRef.current;
     if (el) el.focus();
-  }, [open, repo, loadBranches]);
+  }, [open, repo, loadBranches, loadWorktrees, clearNotice]);
 
   useEffect(() => {
     if (!open) return;
@@ -48,11 +122,18 @@ export function BranchPanel() {
       if (pendingCheckout) setPendingCheckout(null);
       else if (pendingDelete) setPendingDelete(null);
       else if (renaming) setRenaming(null);
-      else setBranchPanelOpen(false);
+      else if (createMode) {
+        setCreateMode(null);
+        setFilter("");
+      } else setBranchPanelOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, pendingCheckout, pendingDelete, renaming, setBranchPanelOpen]);
+  }, [open, createMode, pendingCheckout, pendingDelete, renaming, setBranchPanelOpen]);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [filter, createMode]);
 
   const status = repo ? repos[repo] : undefined;
   const dirtyCount = status
@@ -63,6 +144,35 @@ export function BranchPanel() {
         ...status.conflicted.map((c) => c.path),
       ]).size
     : 0;
+
+  const loadedBranches = branchesRepo === repo;
+  const loadedWorktrees = worktreesRepo === repo;
+
+  const worktreesReady = useMemo(
+    () => (loadedWorktrees ? worktrees : []),
+    [loadedWorktrees, worktrees],
+  );
+
+  const branchWorktree = useMemo(() => {
+    const map = new Map<string, GitWorktree>();
+    for (const wt of worktreesReady) {
+      if (wt.branch) map.set(wt.branch, wt);
+    }
+    return map;
+  }, [worktreesReady]);
+
+  const currentBranch = status?.branch ?? "";
+  const isDetached = status?.detached ?? false;
+  const currentBase = isDetached || !currentBranch ? "HEAD" : currentBranch;
+
+  const defaultRemoteBase = useMemo(() => {
+    if (!loadedBranches) return null;
+    const remotes = branches.filter((b) => b.remote);
+    const preferred =
+      remotes.find((b) => /^(origin|upstream)\/(main|master)$/.test(b.name)) ??
+      remotes.find((b) => /\/(main|master)$/.test(b.name));
+    return preferred?.name ?? null;
+  }, [branches, loadedBranches]);
 
   const doCheckout = async (name: string, mode?: "carry" | "stash") => {
     if (!repo) return;
@@ -77,21 +187,6 @@ export function BranchPanel() {
     setLocalError(null);
     if (dirtyCount > 0) setPendingCheckout({ name });
     else void doCheckout(name);
-  };
-
-  const submitCreate = async () => {
-    if (!repo) return;
-    const name = newName.trim();
-    if (!name) {
-      setLocalError("分支名称不能为空");
-      return;
-    }
-    setLocalError(null);
-    const ok = await createBranch(repo, name);
-    if (ok) {
-      setNewName("");
-      setBranchPanelOpen(false);
-    }
   };
 
   const submitRename = async () => {
@@ -116,228 +211,670 @@ export function BranchPanel() {
     if (ok) setPendingDelete(null);
   };
 
-  const loaded = branchesRepo === repo;
-  const visible = useMemo(() => {
-    const list = loaded ? branches : [];
-    const q = filter.trim();
-    const filtered = q
-      ? list.filter((b) => fuzzyMatch(q, b.name) || fuzzyMatch(q, b.subject))
-      : list;
-    const local = filtered!
-      .filter((b) => !b.remote)
-      .sort((a, b) => Number(b.current) - Number(a.current) || a.name.localeCompare(b.name));
-    const remote = filtered!.filter((b) => b.remote).sort((a, b) => a.name.localeCompare(b.name));
-    return { local, remote };
-  }, [branches, branchesRepo, repo, filter, loaded]);
+  const openWorktree = async (path: string) => {
+    const ws = useWorkspace.getState();
+    const existing = ws.roots.find((root) => normPath(root.path) === normPath(path));
+    if (existing) ws.setActiveProject(existing.path);
+    else await ws.addRoots([path]);
+  };
+
+  const createWorktreeInPanel = async (name: string, base: string | null) => {
+    if (!repo) return;
+    const path = await createWorktree(repo, name, base);
+    if (path) {
+      await openWorktree(path);
+      setBranchPanelOpen(false);
+    }
+  };
+
+  const submitCreateBranch = async (name: string) => {
+    if (!repo) return;
+    const ok = await createBranch(repo, name);
+    if (ok) setBranchPanelOpen(false);
+  };
+
+  // -----------------------------------------------------------------------
+  // Flat command list (create rows → worktrees → local branches → remotes)
+  // -----------------------------------------------------------------------
+  const trimmed = filter.trim();
+  const flatItems: PaletteItem[] = [];
+  if (open && repo) {
+    const q = trimmed;
+    const branchNames = new Set(
+      loadedBranches ? branches.filter((b) => !b.remote).map((b) => b.name) : [],
+    );
+    const wtNames = new Set(
+      worktreesReady.map((w) => worktreeName(w.path).toLowerCase()),
+    );
+    const exact =
+      !!q &&
+      (branches.some((b) => b.name === q) || wtNames.has(q.toLowerCase()));
+
+    if (createMode?.kind === "branch") {
+      flatItems.push({
+        key: "create-branch",
+        kind: "create-branch",
+        section: "create",
+        name: q,
+        label: q ? `新建分支「${q}」并切换` : "新建分支…（继续输入名称）",
+        disabled: !q || branchNames.has(q),
+      });
+    } else if (createMode?.kind === "worktree") {
+      const exists = q ? branchNames.has(q) : false;
+      flatItems.push({
+        key: "create-worktree",
+        kind: "create-worktree",
+        section: "create",
+        name: q,
+        base: exists ? null : createMode.base,
+        label: !q
+          ? "新建工作树…（继续输入名称）"
+          : exists
+            ? `使用分支「${q}」新建工作树`
+            : `基于 ${createMode.base} 新建工作树「${q}」`,
+        disabled: !q,
+      });
+    } else if (q) {
+      if (!exact) {
+        if (branchNames.has(q)) {
+          flatItems.push({
+            key: "create-worktree-existing",
+            kind: "create-worktree",
+            section: "create",
+            name: q,
+            base: null,
+            label: `使用分支「${q}」新建工作树`,
+          });
+        } else {
+          const bases: string[] = [];
+          const primary = defaultRemoteBase ?? currentBase;
+          bases.push(primary);
+          if (!bases.includes(currentBase)) bases.push(currentBase);
+          for (const base of bases) {
+            flatItems.push({
+              key: `create-worktree-${base}`,
+              kind: "create-worktree",
+              section: "create",
+              name: q,
+              base,
+              label: `基于 ${base} 新建工作树「${q}」`,
+            });
+          }
+          flatItems.push({
+            key: "create-branch",
+            kind: "create-branch",
+            section: "create",
+            name: q,
+            label: `新建分支「${q}」并切换`,
+          });
+        }
+      }
+    } else {
+      const primary = defaultRemoteBase ?? currentBase;
+      flatItems.push({
+        key: "prompt-worktree-primary",
+        kind: "prompt-worktree",
+        section: "create",
+        base: primary,
+        label: `新建工作树（基于 ${primary}）`,
+      });
+      if (primary !== currentBase) {
+        flatItems.push({
+          key: "prompt-worktree-current",
+          kind: "prompt-worktree",
+          section: "create",
+          base: currentBase,
+          label: `新建工作树（基于 ${currentBase}）`,
+        });
+      }
+      flatItems.push({
+        key: "prompt-branch",
+        kind: "prompt-branch",
+        section: "create",
+        label: "新建分支",
+      });
+    }
+
+    const pathQuery = q.includes("/") || q.includes("\\");
+    for (const wt of worktreesReady) {
+      const name = worktreeName(wt.path);
+      if (
+        q &&
+        !(
+          fuzzyMatch(q, name) ||
+          (wt.branch && fuzzyMatch(q, wt.branch)) ||
+          (pathQuery && fuzzyMatch(q, wt.path))
+        )
+      ) {
+        continue;
+      }
+      flatItems.push({
+        key: `wt-${wt.path}`,
+        kind: "worktree",
+        section: "worktree",
+        wt,
+        name,
+        label: name,
+      });
+    }
+
+    const local = loadedBranches
+      ? branches.filter(
+          (b) =>
+            !b.remote &&
+            (!q || fuzzyMatch(q, b.name) || fuzzyMatch(q, b.subject)),
+        )
+      : [];
+    local.sort((a, b) => {
+      if (q) {
+        const rank = (name: string) =>
+          name === q ? 0 : name.toLowerCase().startsWith(q.toLowerCase()) ? 1 : 2;
+        const byQuery = rank(a.name) - rank(b.name);
+        if (byQuery !== 0) return byQuery;
+      }
+      return (
+        Number(b.current) - Number(a.current) ||
+        Number(b.name === q) - Number(a.name === q) ||
+        a.name.localeCompare(b.name)
+      );
+    });
+    for (const b of local) {
+      const wt = branchWorktree.get(b.name);
+      const usedBy = wt && !wt.current && normPath(wt.path) !== normPath(repo) ? wt : undefined;
+      flatItems.push({
+        key: `br-${b.name}`,
+        kind: "branch",
+        section: "branch",
+        branch: b,
+        usedBy,
+        label: b.name,
+      });
+    }
+
+    const remote = loadedBranches
+      ? branches
+          .filter(
+            (b) =>
+              b.remote && (!q || fuzzyMatch(q, b.name) || fuzzyMatch(q, b.subject)),
+          )
+          .sort((a, b) => a.name.localeCompare(b.name))
+      : [];
+    for (const b of remote) {
+      flatItems.push({
+        key: `rb-${b.name}`,
+        kind: "branch",
+        section: "remote",
+        branch: b,
+        label: b.name,
+      });
+    }
+  }
+
+  const indexOf = new Map(flatItems.map((item, index) => [item.key, index]));
+  const selected =
+    flatItems.length === 0
+      ? 0
+      : Math.min(Math.max(selectedIndex, 0), flatItems.length - 1);
+
+  useEffect(() => {
+    const el = listRef.current?.querySelector<HTMLElement>(
+      `[data-palette-index="${selected}"]`,
+    );
+    el?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
 
   if (!open || !repo) return null;
+
   const repoName = repo.split(/[\\/]/).filter(Boolean).pop() ?? repo;
+  const currentWorktree =
+    worktreesReady.find((wt) => wt.current) ?? worktreesReady[0] ?? null;
+  const currentWorktreeLabel = currentWorktree ? worktreeName(currentWorktree.path) : repoName;
+
+  const createItems = flatItems.filter((item) => item.section === "create");
+  const worktreeItems = flatItems.filter((item) => item.section === "worktree");
+  const branchItems = flatItems.filter((item) => item.section === "branch");
+  const remoteItems = flatItems.filter((item) => item.section === "remote");
+
+  const rowTone = (index: number) =>
+    index === selected
+      ? "bg-ink/10 shadow-[inset_0_0_0_1px_var(--color-line)]"
+      : "hover:bg-ink/5";
+
+  const runItem = async (item: PaletteItem) => {
+    if (item.disabled) return;
+    setLocalError(null);
+    switch (item.kind) {
+      case "prompt-worktree":
+        setCreateMode({ kind: "worktree", base: item.base ?? currentBase });
+        setFilter("");
+        requestAnimationFrame(() => inputRef.current?.focus());
+        return;
+      case "prompt-branch":
+        setCreateMode({ kind: "branch" });
+        setFilter("");
+        requestAnimationFrame(() => inputRef.current?.focus());
+        return;
+      case "create-branch": {
+        const name = (item.name ?? "").trim();
+        if (!name) return;
+        await submitCreateBranch(name);
+        return;
+      }
+      case "create-worktree": {
+        const name = (item.name ?? "").trim();
+        if (!name) return;
+        await createWorktreeInPanel(name, item.base ?? null);
+        return;
+      }
+      case "worktree": {
+        if (!item.wt) return;
+        if (!item.wt.current) await openWorktree(item.wt.path);
+        setBranchPanelOpen(false);
+        return;
+      }
+      case "branch": {
+        const b = item.branch;
+        if (!b) return;
+        if (b.current) {
+          setBranchPanelOpen(false);
+          return;
+        }
+        if (item.usedBy) {
+          await openWorktree(item.usedBy.path);
+          setBranchPanelOpen(false);
+          return;
+        }
+        requestCheckout(b.name);
+        return;
+      }
+    }
+  };
+
+  const onInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (flatItems.length === 0) return;
+      setSelectedIndex((selected + 1) % flatItems.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (flatItems.length === 0) return;
+      setSelectedIndex((selected - 1 + flatItems.length) % flatItems.length);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const item = flatItems[selected];
+      if (item && !item.disabled) void runItem(item);
+    }
+  };
+
+  const placeholder =
+    createMode?.kind === "branch"
+      ? "输入新分支名称并按 Enter 创建…"
+      : createMode?.kind === "worktree"
+        ? `输入新工作树名称并按 Enter 创建（基于 ${createMode.base}）…`
+        : "查找工作树或分支，或输入名称以创建…";
+
+  const errorText = localError || (notice && notice.kind === "error" ? notice.text : null);
 
   return (
-    <div
-      className="fixed inset-0 z-[70] flex items-start justify-center bg-black/50 pt-[10vh]"
-      onMouseDown={() => setBranchPanelOpen(false)}
-    >
+    <div className="fixed inset-0 z-[70]" onMouseDown={() => setBranchPanelOpen(false)}>
       <div
         role="dialog"
         aria-label="分支面板"
-        className="flex max-h-[72vh] w-[520px] flex-col rounded-lg border border-line bg-panel-2 shadow-2xl"
         onMouseDown={(e) => e.stopPropagation()}
+        className="absolute bottom-8 left-11 flex max-h-[78vh] w-[min(620px,calc(100vw-3.5rem))] flex-col overflow-hidden rounded-xl border border-line bg-panel-2 shadow-2xl"
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-2.5">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-ink">分支</p>
-            <p className="truncate text-[11px] text-muted">{repoName} · {status?.branch ?? "…"}</p>
-          </div>
-          <button
-            type="button"
-            aria-label="关闭分支面板"
-            onClick={() => setBranchPanelOpen(false)}
-            className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
-          >
-            <UiIcon icon={Cancel01Icon} size={16} strokeWidth={1.7} />
-          </button>
-        </div>
-
-        {(localError || (notice && notice.kind === "error")) && (
-          <div className="shrink-0 border-b border-line bg-red-500/10 px-4 py-1.5 text-[11px] text-red-400">
-            {localError ?? notice?.text}
-          </div>
-        )}
-        {busy && (
-          <div className="shrink-0 border-b border-line px-4 py-1.5 text-[11px] text-accent-2">
-            {busy}…
-          </div>
-        )}
-
-        <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2">
+        <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
+          <UiIcon icon={Search01Icon} size={15} strokeWidth={1.7} className="shrink-0 text-muted" />
           <input
-            ref={filterRef}
+            ref={inputRef}
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            aria-label="筛选分支"
-            placeholder="筛选分支…"
-            className="h-7 min-w-0 flex-1 rounded border border-line bg-bg px-2 text-xs text-ink outline-none placeholder:text-muted/70 focus:border-accent/70"
-          />
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2">
-          <input
-            value={newName}
             onChange={(e) => {
-              setNewName(e.target.value);
+              setFilter(e.target.value);
               if (localError) setLocalError(null);
             }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void submitCreate();
-            }}
-            aria-label="新分支名称"
-            placeholder="新分支名称…"
-            className="h-7 min-w-0 flex-1 rounded border border-line bg-bg px-2 text-xs text-ink outline-none placeholder:text-muted/70 focus:border-accent/70"
+            onKeyDown={onInputKeyDown}
+            aria-label="查找工作树或分支"
+            placeholder={placeholder}
+            spellCheck={false}
+            className="h-7 min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-muted/70"
           />
           <button
             type="button"
             aria-label="新建分支"
             title="新建分支"
-            disabled={!!busy}
-            onClick={() => void submitCreate()}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-accent text-[#1a1405] hover:bg-accent-2 disabled:opacity-60"
+            onClick={() => {
+              setCreateMode({ kind: "branch" });
+              setFilter("");
+              requestAnimationFrame(() => inputRef.current?.focus());
+            }}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel hover:text-ink"
           >
-            <UiIcon icon={PlusSignIcon} size={16} strokeWidth={1.8} />
+            <UiIcon icon={PlusSignIcon} size={15} strokeWidth={1.7} />
+          </button>
+          <button
+            type="button"
+            aria-label="关闭分支面板"
+            title="关闭 (Esc)"
+            onClick={() => setBranchPanelOpen(false)}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel hover:text-ink"
+          >
+            <UiIcon icon={Cancel01Icon} size={15} strokeWidth={1.7} />
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5 text-[13px]">
-          <p className="px-2 py-1 text-[11px] font-semibold tracking-wider text-muted uppercase">
-            本地分支{loaded ? ` (${visible.local.length})` : ""}
-          </p>
-          {!loaded ? (
-            <p className="px-2 py-2 text-xs text-muted">正在加载分支…</p>
-          ) : visible.local.length === 0 ? (
-            <p className="px-2 py-2 text-xs text-muted">
-              {filter.trim() ? "没有匹配的本地分支" : "没有本地分支"}
-            </p>
-          ) : null}
-          {visible.local.map((b) => (
-            <div
-              key={`local-${b.name}`}
-              className="group flex items-center gap-1.5 rounded px-2 py-1.5 hover:bg-panel"
-            >
-              {renaming?.oldName === b.name ? (
-                <>
-                  <input
-                    autoFocus
-                    value={renaming.value}
-                    onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void submitRename();
-                      if (e.key === "Escape") setRenaming(null);
-                    }}
-                    aria-label="重命名后的分支名称"
-                    className="h-7 min-w-0 flex-1 rounded border border-line bg-bg px-2 text-xs text-ink outline-none focus:border-accent/70"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void submitRename()}
-                    className="shrink-0 rounded bg-accent px-2 py-0.5 text-[11px] font-medium text-[#1a1405]"
-                  >
-                    保存
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRenaming(null)}
-                    className="shrink-0 rounded border border-line px-2 py-0.5 text-[11px] text-muted hover:text-ink"
-                  >
-                    取消
-                  </button>
-                </>
+        {errorText && (
+          <div className="shrink-0 border-b border-line bg-red-500/10 px-3 py-1.5 text-[11px] text-red-400">
+            {errorText}
+          </div>
+        )}
+        {busy && (
+          <div className="shrink-0 border-b border-line px-3 py-1.5 text-[11px] text-accent-2">
+            {busy}…
+          </div>
+        )}
+
+        <div
+          ref={listRef}
+          role="listbox"
+          aria-label="工作树与分支"
+          className="min-h-0 flex-1 overflow-y-auto p-1.5 text-[13px]"
+        >
+          {createItems.map((item) => {
+            const index = indexOf.get(item.key) ?? 0;
+            const isSelected = index === selected;
+            const disabled = !!item.disabled;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                data-palette-index={index}
+                disabled={disabled}
+                onMouseEnter={() => setSelectedIndex(index)}
+                onClick={() => void runItem(item)}
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors ${
+                  isSelected ? "bg-ink/10 shadow-[inset_0_0_0_1px_var(--color-line)]" : "hover:bg-ink/5"
+                } disabled:cursor-default disabled:opacity-50`}
+              >
+                <UiIcon
+                  icon={PlusSignIcon}
+                  size={15}
+                  strokeWidth={1.7}
+                  className="shrink-0 text-accent"
+                />
+                <span className="min-w-0 truncate text-ink">{item.label}</span>
+              </button>
+            );
+          })}
+
+          {(!loadedWorktrees || worktreeItems.length > 0) && (
+            <div>
+              <SectionHeader>
+                工作树{loadedWorktrees ? ` (${worktreeItems.length})` : ""}
+              </SectionHeader>
+              {!loadedWorktrees ? (
+                <p className="px-2 py-2 text-[12px] text-muted">正在加载工作树…</p>
               ) : (
-                <>
-                  <button
-                    type="button"
-                    aria-label={`切换到分支 ${b.name}`}
-                    onClick={() => requestCheckout(b.name)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        b.current ? "bg-accent" : "bg-transparent"
-                      }`}
-                    />
-                    <span className={`truncate ${b.current ? "font-medium text-accent-2" : "text-ink"}`}>
-                      {b.name}
-                    </span>
-                    {b.current && (
-                      <span className="shrink-0 rounded bg-panel-2 px-1.5 py-0.5 text-[10px] text-accent-2">
-                        当前
-                      </span>
-                    )}
-                    {b.upstream && (
-                      <span className="min-w-0 truncate text-[10px] text-muted">→ {b.upstream}</span>
-                    )}
-                    <span className="min-w-0 flex-1 truncate text-[11px] text-muted">{b.subject}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`重命名分支 ${b.name}`}
-                    title="重命名"
-                    onClick={() => {
-                      setRenaming({ oldName: b.name, value: b.name });
-                      setLocalError(null);
-                    }}
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted opacity-0 group-hover:opacity-100 hover:bg-panel-2 hover:text-ink"
-                  >
-                    <UiIcon icon={PencilEdit02Icon} size={14} strokeWidth={1.6} />
-                  </button>
-                  {!b.current && (
+                worktreeItems.map((item) => {
+                  const wt = item.wt!;
+                  const index = indexOf.get(item.key) ?? 0;
+                  const isSelected = index === selected;
+                  const name = item.name ?? worktreeName(wt.path);
+                  const branchText =
+                    wt.branch ?? (wt.detached ? "分离 HEAD" : wt.bare ? "裸仓库" : "未知");
+                  return (
                     <button
+                      key={item.key}
                       type="button"
-                      aria-label={`删除分支 ${b.name}`}
-                      title="删除"
-                      onClick={() => {
-                        setPendingDelete({ name: b.name });
-                        setLocalError(null);
-                      }}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-red-400 opacity-0 group-hover:opacity-100 hover:bg-panel-2"
+                      data-testid="worktree-item"
+                      data-palette-index={index}
+                      aria-label={wt.current ? `当前工作树 ${name}` : `切换到工作树 ${name}`}
+                      title={wt.path}
+                      onMouseEnter={() => setSelectedIndex(index)}
+                      onClick={() => void runItem(item)}
+                      className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${rowTone(index)}`}
                     >
-                      <UiIcon icon={Delete02Icon} size={14} strokeWidth={1.6} />
+                      <UiIcon
+                        icon={wt.current ? CheckIcon : FolderGit2Icon}
+                        size={15}
+                        strokeWidth={1.7}
+                        className={`mt-0.5 shrink-0 ${wt.current ? "text-accent" : "text-muted"}`}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span
+                          className={`block truncate text-[13px] ${
+                            wt.current || isSelected ? "font-medium text-ink" : "text-ink"
+                          }`}
+                        >
+                          {name}
+                        </span>
+                        <span className="block truncate text-[11px] text-muted">
+                          {branchText}
+                          {" · "}
+                          {wt.head || "—"}
+                          {" · "}
+                          {wt.path}
+                        </span>
+                      </span>
                     </button>
-                  )}
-                </>
+                  );
+                })
               )}
             </div>
-          ))}
-
-          <p className="mt-2 px-2 py-1 text-[11px] font-semibold tracking-wider text-muted uppercase">
-            远程分支{loaded ? ` (${visible.remote.length})` : ""}
-          </p>
-          {loaded && visible.remote.length === 0 && (
-            <p className="px-2 py-2 text-xs text-muted">没有远程分支</p>
           )}
-          {visible.remote.map((b) => (
-            <div
-              key={`remote-${b.name}`}
-              className="flex items-center gap-1.5 rounded px-2 py-1.5 hover:bg-panel"
-            >
-              <button
-                type="button"
-                aria-label={`切换到远程分支 ${b.name}`}
-                onClick={() => requestCheckout(b.name)}
-                className="flex min-w-0 flex-1 items-center gap-2 text-left"
-              >
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full border border-muted" />
-                <span className="truncate text-muted">{b.name}</span>
-                <span className="min-w-0 flex-1 truncate text-[11px] text-muted/80">{b.subject}</span>
-              </button>
+
+          {(!loadedBranches || branchItems.length > 0 || !trimmed) && (
+            <div>
+              <SectionHeader>
+                本地分支{loadedBranches ? ` (${branchItems.length})` : ""}
+              </SectionHeader>
+              {!loadedBranches ? (
+                <p className="px-2 py-2 text-[12px] text-muted">正在加载分支…</p>
+              ) : branchItems.length === 0 ? (
+                <p className="px-2 py-2 text-[12px] text-muted">
+                  {trimmed ? "没有匹配的本地分支" : "没有本地分支"}
+                </p>
+              ) : (
+                branchItems.map((item) => {
+                  const b = item.branch!;
+                  const index = indexOf.get(item.key) ?? 0;
+                  if (renaming?.oldName === b.name) {
+                    return (
+                      <div
+                        key={item.key}
+                        className="flex items-center gap-1.5 rounded-md bg-ink/5 px-2 py-1.5"
+                      >
+                        <UiIcon
+                          icon={GitBranchIcon}
+                          size={15}
+                          strokeWidth={1.7}
+                          className="shrink-0 text-muted"
+                        />
+                        <input
+                          autoFocus
+                          value={renaming.value}
+                          onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") void submitRename();
+                            if (e.key === "Escape") {
+                              e.stopPropagation();
+                              setRenaming(null);
+                            }
+                          }}
+                          aria-label="重命名后的分支名称"
+                          className="h-7 min-w-0 flex-1 rounded border border-line bg-bg px-2 text-xs text-ink outline-none focus:border-accent/70"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void submitRename()}
+                          className="shrink-0 rounded bg-accent px-2 py-1 text-[11px] font-medium text-[#1a1405]"
+                        >
+                          保存
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRenaming(null)}
+                          className="shrink-0 rounded border border-line px-2 py-1 text-[11px] text-muted hover:text-ink"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    );
+                  }
+                  const usedByName = item.usedBy ? worktreeName(item.usedBy.path) : null;
+                  return (
+                    <div
+                      key={item.key}
+                      data-palette-index={index}
+                      className={`group flex items-center gap-1 rounded-md transition-colors ${rowTone(index)}`}
+                    >
+                      <button
+                        type="button"
+                        data-testid="branch-item"
+                        aria-label={`切换到分支 ${b.name}`}
+                        title={
+                          usedByName
+                            ? `分支已在工作树 ${usedByName} 中检出，点击切换`
+                            : b.upstream
+                              ? `上游：${b.upstream}`
+                              : b.name
+                        }
+                        onMouseEnter={() => setSelectedIndex(index)}
+                        onClick={() => void runItem(item)}
+                        className="flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left"
+                      >
+                        <UiIcon
+                          icon={b.current ? CheckIcon : GitBranchIcon}
+                          size={15}
+                          strokeWidth={1.7}
+                          className={`mt-0.5 shrink-0 ${b.current ? "text-accent" : "text-muted"}`}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={`truncate text-[13px] ${
+                                b.current ? "font-medium text-accent-2" : "text-ink"
+                              }`}
+                            >
+                              {b.name}
+                            </span>
+                            {b.current && (
+                              <span className="shrink-0 rounded bg-accent/15 px-1.5 py-px text-[10px] text-accent-2">
+                                当前
+                              </span>
+                            )}
+                            {usedByName && (
+                              <span className="shrink-0 rounded bg-sky-500/10 px-1.5 py-px text-[10px] text-sky-400">
+                                工作树 {usedByName}
+                              </span>
+                            )}
+                          </span>
+                          <span className="block truncate text-[11px] text-muted">
+                            {b.subject || "（无提交说明）"}
+                            {b.upstream ? ` · → ${b.upstream}` : ""}
+                            {b.shortHash ? ` · ${b.shortHash}` : ""}
+                          </span>
+                        </span>
+                      </button>
+                      {!b.remote && !usedByName && (
+                        <button
+                          type="button"
+                          aria-label={`重命名分支 ${b.name}`}
+                          title="重命名"
+                          onClick={() => {
+                            setRenaming({ oldName: b.name, value: b.name });
+                            setLocalError(null);
+                          }}
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted opacity-0 group-hover:opacity-100 hover:bg-panel hover:text-ink focus-visible:opacity-100"
+                        >
+                          <UiIcon icon={PencilEdit02Icon} size={14} strokeWidth={1.6} />
+                        </button>
+                      )}
+                      {!b.remote && !usedByName && !b.current && (
+                        <button
+                          type="button"
+                          aria-label={`删除分支 ${b.name}`}
+                          title="删除"
+                          onClick={() => {
+                            setPendingDelete({ name: b.name });
+                            setLocalError(null);
+                          }}
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-red-400 opacity-0 group-hover:opacity-100 hover:bg-panel focus-visible:opacity-100"
+                        >
+                          <UiIcon icon={Delete02Icon} size={14} strokeWidth={1.6} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
-          ))}
+          )}
+
+          {remoteItems.length > 0 && (
+            <div>
+              <SectionHeader>远程分支 ({remoteItems.length})</SectionHeader>
+              {remoteItems.map((item) => {
+                const b = item.branch!;
+                const index = indexOf.get(item.key) ?? 0;
+                const isSelected = index === selected;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    data-testid="remote-branch-item"
+                    data-palette-index={index}
+                    aria-label={`切换到远程分支 ${b.name}`}
+                    onMouseEnter={() => setSelectedIndex(index)}
+                    onClick={() => void runItem(item)}
+                    className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${rowTone(index)}`}
+                  >
+                    <UiIcon
+                      icon={GitBranchIcon}
+                      size={15}
+                      strokeWidth={1.7}
+                      className="mt-0.5 shrink-0 text-muted/70"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span
+                        className={`block truncate text-[13px] ${
+                          isSelected ? "text-ink" : "text-muted"
+                        }`}
+                      >
+                        {b.name}
+                      </span>
+                      <span className="block truncate text-[11px] text-muted/80">
+                        {b.subject || "（无提交说明）"}
+                        {b.shortHash ? ` · ${b.shortHash}` : ""}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {flatItems.length === 0 && (
+            <p className="px-3 py-6 text-center text-[12px] text-muted">
+              没有匹配的工作树或分支
+            </p>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-[10.5px] text-muted">
+          <span className="truncate">
+            {currentWorktreeLabel} · {isDetached ? `HEAD@${currentBranch}` : currentBranch || "—"}
+          </span>
+          <span className="shrink-0">↑↓ 选择 · Enter 确认 · Esc 关闭</span>
         </div>
       </div>
 
       {pendingDelete && (
         <div
           className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50"
-          onMouseDown={() => setPendingDelete(null)}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            setPendingDelete(null);
+          }}
         >
           <div
             className="w-80 rounded-lg border border-line bg-panel-2 p-4 shadow-xl"
@@ -380,7 +917,10 @@ export function BranchPanel() {
       {pendingCheckout && (
         <div
           className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50"
-          onMouseDown={() => setPendingCheckout(null)}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            setPendingCheckout(null);
+          }}
         >
           <div
             className="w-96 rounded-lg border border-line bg-panel-2 p-4 shadow-xl"

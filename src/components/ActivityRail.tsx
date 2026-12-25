@@ -11,6 +11,7 @@ import {
 import { UiIcon } from "./icons";
 import { useSearch } from "../stores/search";
 import { useGit, type SidebarMode } from "../stores/git";
+import { useTerminals } from "../stores/terminal";
 import { useWorkspace } from "../stores/workspace";
 
 function openSidebarMode(mode: SidebarMode) {
@@ -75,6 +76,7 @@ export function ActivityRail() {
   const sidebarVisible = useWorkspace((s) => s.sidebarVisible);
   const sidebarMode = useGit((s) => s.sidebarMode);
   const sidebarOpen = sidebarVisible;
+  const terminalVisible = useTerminals((s) => s.visible);
 
   const repos = useGit((s) => s.repos);
   const activeRepo = useGit((s) => s.activeRepo);
@@ -135,8 +137,9 @@ export function ActivityRail() {
 
       <div className="flex flex-col items-center gap-1">
         <RailButton
-          label="外部终端"
-          title="在外部终端打开 (Ctrl+`)"
+          label="终端"
+          title="嵌入式终端 (Ctrl+`)"
+          active={terminalVisible}
           onClick={() => void useWorkspace.getState().openTerminalHere()}
         >
           <UiIcon icon={ComputerTerminal01Icon} size={19} strokeWidth={1.6} />

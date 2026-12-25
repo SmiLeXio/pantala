@@ -1,4 +1,4 @@
-import { EyeIcon, FileDiffIcon, GitBranchIcon } from "@hugeicons/core-free-icons";
+import { EyeIcon, FileDiffIcon, FolderGit2Icon, GitBranchIcon } from "@hugeicons/core-free-icons";
 
 import { UiIcon } from "./icons";
 import { languageLabel } from "../lib/languages";
@@ -61,6 +61,13 @@ export function StatusBar() {
     }
   };
 
+  const openBranchPicker = () => {
+    if (!repoKey) return;
+    const git = useGit.getState();
+    git.setActiveRepo(repoKey);
+    git.openBranchPanel(repoKey);
+  };
+
   const openReview = () => {
     if (!repoKey) return;
     const git = useGit.getState();
@@ -73,26 +80,42 @@ export function StatusBar() {
     <footer className="flex h-6 shrink-0 items-center justify-between gap-4 border-t border-line bg-bg px-2.5 text-[11px] text-muted">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         {repo && (
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              aria-label="当前分支"
-              title={`当前分支：${repo.branch}${repo.detached ? "（分离 HEAD）" : ""}`}
-              onClick={() => {
-                openGit();
-                if (repoKey) useGit.getState().openBranchPanel(repoKey);
-              }}
-              className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-panel-2 hover:text-ink"
-            >
-              <UiIcon icon={GitBranchIcon} size={13} strokeWidth={1.7} className="shrink-0 text-accent" />
-              <span className="max-w-40 truncate">{repo.detached ? `HEAD@${repo.branch}` : repo.branch}</span>
-              {repo.upstream && (
-                <span className="font-mono text-[10px] text-muted">
-                  {repo.behind > 0 ? `↓${repo.behind}` : ""}
-                  {repo.ahead > 0 ? `↑${repo.ahead}` : ""}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="当前工作树"
+                title={`工作树：${repoKey ?? repo.root}（点击切换工作树或分支）`}
+                onClick={openBranchPicker}
+                className="flex items-center gap-1 rounded-md bg-panel-2 px-1.5 py-0.5 text-ink hover:bg-line/60"
+              >
+                <UiIcon
+                  icon={FolderGit2Icon}
+                  size={12}
+                  strokeWidth={1.7}
+                  className="shrink-0 text-accent"
+                />
+                <span className="max-w-36 truncate">
+                  {(repoKey ?? repo.root ?? "").split(/[\\/]/).filter(Boolean).pop()}
                 </span>
-              )}
-            </button>
+              </button>
+              <button
+                type="button"
+                aria-label="当前分支"
+                title={`当前分支：${repo.branch}${repo.detached ? "（分离 HEAD）" : ""}`}
+                onClick={openBranchPicker}
+                className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-panel-2 hover:text-ink"
+              >
+                <UiIcon icon={GitBranchIcon} size={13} strokeWidth={1.7} className="shrink-0 text-muted" />
+                <span className="max-w-40 truncate">{repo.detached ? `HEAD@${repo.branch}` : repo.branch}</span>
+                {repo.upstream && (
+                  <span className="font-mono text-[10px] text-muted">
+                    {repo.behind > 0 ? `↓${repo.behind}` : ""}
+                    {repo.ahead > 0 ? `↑${repo.ahead}` : ""}
+                  </span>
+                )}
+              </button>
+            </div>
             <button
               type="button"
               aria-label="Git 变更"

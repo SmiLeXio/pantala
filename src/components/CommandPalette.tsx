@@ -134,7 +134,7 @@ export function CommandPalette() {
       },
       {
         id: "terminal",
-        title: "终端: 在外部终端打开当前目录",
+        title: "终端: 显示或隐藏终端面板",
         shortcut: "Ctrl+`",
         run: () => {
           close();

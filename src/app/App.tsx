@@ -25,6 +25,7 @@ import { SearchPanel } from "../components/SearchPanel";
 import { SettingsPanel } from "../components/SettingsPanel";
 import { ShortcutsPanel } from "../components/ShortcutsPanel";
 import { StatusBar } from "../components/StatusBar";
+import { TerminalDock } from "../components/terminal/TerminalDock";
 import { TitleBar, WindowResizeHandles } from "../components/TitleBar";
 import type { PaneId } from "../lib/editorStates";
 import {
@@ -38,6 +39,7 @@ import {
 import { perfMark } from "../lib/perf";
 import { applyDocumentTheme, useResolvedDark } from "../lib/theme";
 import { useSearch, type ContentSearchPayload } from "../stores/search";
+import { initTerminalEvents, useTerminals } from "../stores/terminal";
 import { useGit } from "../stores/git";
 import { useWorkspace, type FsChange } from "../stores/workspace";
 
@@ -237,6 +239,7 @@ export default function App() {
     perfMark("ui-mounted");
     const raf = requestAnimationFrame(() => perfMark("first-frame"));
     void useWorkspace.getState().init();
+    void initTerminalEvents();
     return () => cancelAnimationFrame(raf);
   }, []);
 
@@ -303,6 +306,16 @@ export default function App() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       const store = useWorkspace.getState();
+      // While the embedded terminal has focus, keystrokes belong to the shell;
+      // only Ctrl+` (toggle panel) is handled by the editor shell.
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target?.closest("[data-terminal-panel]")) {
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === "`") {
+          e.preventDefault();
+          useTerminals.getState().setVisible(false);
+        }
+        return;
+      }
       if (e.key === "F1") {
         e.preventDefault();
         store.setShortcutsOpen(!store.shortcutsOpen);
@@ -444,14 +457,17 @@ export default function App() {
                 />
               </>
             )}
-            <main className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[10px] border border-line bg-panel">
-              <EditorPane paneId="main" />
-              {splitOpen && (
-                <>
-                  <div className="w-px shrink-0 bg-line" />
-                  <EditorPane paneId="side" />
-                </>
-              )}
+            <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-line bg-panel">
+              <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+                <EditorPane paneId="main" />
+                {splitOpen && (
+                  <>
+                    <div className="w-px shrink-0 bg-line" />
+                    <EditorPane paneId="side" />
+                  </>
+                )}
+              </div>
+              <TerminalDock />
               <DiffView />
               <ReviewView />
             </main>

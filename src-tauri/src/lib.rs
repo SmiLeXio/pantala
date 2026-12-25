@@ -12,10 +12,10 @@ use commands::git::{
     git_abort_operation, git_apply_patch, git_branches, git_change_stats, git_checkout, git_commit,
     git_commit_files, git_create_branch, git_delete_branch, git_diff, git_discard, git_fetch,
     git_file_pair, git_find_repo, git_ignore_path, git_log, git_pull, git_push, git_rename_branch,
-    git_stage, git_status, git_unstage,
+    git_stage, git_status, git_unstage, git_worktree_add, git_worktrees,
 };
 use commands::search::{cancel_search, search_content, search_files, SearchState};
-use commands::terminal::open_terminal;
+use commands::terminal::{terminal_close, terminal_open, terminal_resize, terminal_write, TerminalState};
 use commands::watch::{set_watch_roots, unwatch_dir, watch_dir, WatchState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -31,6 +31,7 @@ pub fn run() {
         .setup(|app| {
             app.manage(SearchState::default());
             app.manage(WatchState::new(app.handle().clone()));
+            app.manage(TerminalState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -53,10 +54,15 @@ pub fn run() {
             git_find_repo,
             git_apply_patch,
             git_abort_operation,
-            open_terminal,
+            terminal_open,
+            terminal_write,
+            terminal_resize,
+            terminal_close,
             git_status,
             git_change_stats,
             git_branches,
+            git_worktrees,
+            git_worktree_add,
             git_checkout,
             git_create_branch,
             git_rename_branch,

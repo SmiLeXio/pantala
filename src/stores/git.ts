@@ -21,6 +21,8 @@ import {
   gitStage,
   gitStatus,
   gitUnstage,
+  gitWorktreeAdd,
+  gitWorktrees,
   readFile,
   writeFileAtomic,
   type GitBranch,
@@ -28,6 +30,7 @@ import {
   type GitCommit,
   type GitDiffMode,
   type GitRepoStatus,
+  type GitWorktree,
 } from "../lib/tauri";
 import { perfStat } from "../lib/perf";
 
@@ -74,6 +77,8 @@ interface GitState {
   logs: Record<string, GitCommit[]>;
   branches: GitBranch[];
   branchesRepo: string | null;
+  worktrees: GitWorktree[];
+  worktreesRepo: string | null;
   busy: string | null;
   notice: GitNotice | null;
 
@@ -102,6 +107,9 @@ interface GitState {
   openCommitDetail: (repo: string, commit: GitCommit) => Promise<void>;
   closeCommitDetail: () => void;
   loadBranches: (repo: string) => Promise<void>;
+  loadWorktrees: (repo: string) => Promise<void>;
+  /** Create a linked worktree; resolves with its absolute path, or null on failure. */
+  createWorktree: (repo: string, name: string, base?: string | null) => Promise<string | null>;
   stage: (repo: string, paths: string[]) => Promise<boolean>;
   unstage: (repo: string, paths: string[]) => Promise<boolean>;
   discard: (repo: string, paths: string[]) => Promise<boolean>;
@@ -207,6 +215,8 @@ export const useGit = create<GitState>((set, get) => {
     logs: {},
     branches: [],
     branchesRepo: null,
+    worktrees: [],
+    worktreesRepo: null,
     busy: null,
     notice: null,
 
@@ -307,8 +317,11 @@ export const useGit = create<GitState>((set, get) => {
 
     openBranchPanel(repo) {
       const target = repo ?? get().activeRepo;
-      set({ branchPanelOpen: true });
-      if (target) void get().loadBranches(target);
+      set({ branchPanelOpen: true, activeRepo: target ?? get().activeRepo });
+      if (target) {
+        void get().loadBranches(target);
+        void get().loadWorktrees(target);
+      }
     },
 
     openDiff(target) {
@@ -392,6 +405,35 @@ export const useGit = create<GitState>((set, get) => {
       }
     },
 
+    async loadWorktrees(repo) {
+      try {
+        const worktrees = await gitWorktrees(repo);
+        set({ worktrees, worktreesRepo: repo });
+      } catch (err) {
+        set({ worktrees: [], worktreesRepo: repo });
+        setNotice(set, { kind: "error", text: formatError(err) });
+      }
+    },
+
+    async createWorktree(repo, name, base) {
+      set({ busy: "新建工作树" });
+      try {
+        const path = await gitWorktreeAdd(repo, name, base ?? null);
+        await Promise.all([
+          get().loadBranches(repo),
+          get().loadWorktrees(repo),
+          refreshRepo(repo),
+        ]);
+        setNotice(set, { kind: "info", text: `已创建工作树 ${name}` });
+        return path;
+      } catch (err) {
+        setNotice(set, { kind: "error", text: formatError(err) });
+        return null;
+      } finally {
+        set({ busy: null });
+      }
+    },
+
     async stage(repo, paths) {
       if (paths.length === 0) return true;
       return op("暂存", async () => {
@@ -460,7 +502,12 @@ export const useGit = create<GitState>((set, get) => {
     async checkout(repo, name, dirtyMode) {
       return op("切换分支", async () => {
         const msg = await gitCheckout(repo, name, dirtyMode);
-        await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().refreshLog(repo)]);
+        await Promise.all([
+          refreshRepo(repo),
+          get().loadBranches(repo),
+          get().loadWorktrees(repo),
+          get().refreshLog(repo),
+        ]);
         return msg;
       });
     },
@@ -468,7 +515,7 @@ export const useGit = create<GitState>((set, get) => {
     async createBranch(repo, name) {
       return op("新建分支", async () => {
         const msg = await gitCreateBranch(repo, name);
-        await Promise.all([refreshRepo(repo), get().loadBranches(repo)]);
+        await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().loadWorktrees(repo)]);
         return msg;
       });
     },
@@ -476,7 +523,12 @@ export const useGit = create<GitState>((set, get) => {
     async renameBranch(repo, oldName, newName) {
       return op("重命名分支", async () => {
         const msg = await gitRenameBranch(repo, oldName, newName);
-        await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().refreshLog(repo)]);
+        await Promise.all([
+          refreshRepo(repo),
+          get().loadBranches(repo),
+          get().loadWorktrees(repo),
+          get().refreshLog(repo),
+        ]);
         return msg;
       });
     },
@@ -484,7 +536,7 @@ export const useGit = create<GitState>((set, get) => {
     async deleteBranch(repo, name, force) {
       return op("删除分支", async () => {
         const msg = await gitDeleteBranch(repo, name, force);
-        await Promise.all([get().loadBranches(repo), get().refreshLog(repo)]);
+        await Promise.all([get().loadBranches(repo), get().loadWorktrees(repo), get().refreshLog(repo)]);
         return msg;
       });
     },

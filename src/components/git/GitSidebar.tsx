@@ -13,6 +13,7 @@ import {
   FileEditIcon,
   FileRemoveIcon,
   FileSyncIcon,
+  FolderGit2Icon,
   GitBranchIcon,
   GitCompareIcon,
   InboxDownloadIcon,
@@ -1160,10 +1161,28 @@ export function GitSidebar() {
 
           <div className="shrink-0 border-t border-line bg-panel">
             <div className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="切换工作树"
+                title={`工作树：${repo}（点击切换工作树或分支）`}
+                onClick={() => openBranchPanel(repo)}
+                className="flex min-w-0 max-w-[38%] shrink-0 items-center gap-1 rounded-md bg-panel-2 px-1.5 py-1 text-left hover:bg-line/60"
+              >
+                <UiIcon
+                  icon={FolderGit2Icon}
+                  size={13}
+                  strokeWidth={1.7}
+                  className="shrink-0 text-accent"
+                />
+                <span className="min-w-0 truncate text-[11.5px] font-medium text-ink">
+                  {baseName(repo)}
+                </span>
+              </button>
               <button
                 type="button"
                 aria-label="切换分支"
-                title="切换 / 新建 / 管理分支"
+                title="切换分支（ctrl+点击或悬停查看上游）"
                 onClick={() => openBranchPanel(repo)}
                 className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left hover:bg-panel-2"
               >
@@ -1171,7 +1190,7 @@ export function GitSidebar() {
                   icon={GitBranchIcon}
                   size={14}
                   strokeWidth={1.7}
-                  className="shrink-0 text-accent"
+                  className="shrink-0 text-muted"
                 />
                 <span className="min-w-0 truncate text-[12px] text-ink">
                   {status.detached ? `分离 HEAD @ ${status.branch}` : status.branch}
@@ -1183,6 +1202,7 @@ export function GitSidebar() {
                   </span>
                 )}
               </button>
+            </div>
               <div
                 className="relative flex shrink-0 items-center rounded-md border border-line/80 bg-bg/60"
                 data-git-menu
