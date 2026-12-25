@@ -226,9 +226,9 @@ export function SearchPanel() {
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto pb-2">
         {roots.length === 0 ? (
           <p className="px-4 py-8 text-center text-xs leading-relaxed text-muted">
-            尚未添加文件夹
+            尚未打开项目
             <br />
-            添加工作区文件夹后即可跨项目搜索内容。
+            打开项目后即可跨项目搜索内容。
           </p>
         ) : !done && !searching && files.length === 0 && !error ? (
           <p className="px-4 py-8 text-center text-xs leading-relaxed text-muted">

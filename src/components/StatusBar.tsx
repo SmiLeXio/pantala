@@ -1,4 +1,5 @@
 import { languageLabel } from "../lib/languages";
+import { activeRootOf } from "../lib/project";
 import { repoForPath, useGit } from "../stores/git";
 import { useWorkspace } from "../stores/workspace";
 
@@ -12,18 +13,30 @@ const ENCODING_LABELS: Record<string, string> = {
 
 export function StatusBar() {
   const tab = useWorkspace((s) => s.tabs.find((t) => t.id === s.activeTabId) ?? null);
-  const rootCount = useWorkspace((s) => s.roots.length);
+  const roots = useWorkspace((s) => s.roots);
+  const activeRootPath = useWorkspace((s) => s.activeRootPath);
+  const rootCount = roots.length;
   const cursor = useWorkspace((s) => s.cursor);
   const status = useWorkspace((s) => s.status);
 
   const repos = useGit((s) => s.repos);
+  const rootRepos = useGit((s) => s.rootRepos);
   const activeRepo = useGit((s) => s.activeRepo);
   const gitBusy = useGit((s) => s.busy);
 
   const encoding = tab ? (ENCODING_LABELS[tab.encoding] ?? tab.encoding.toUpperCase()) : "";
   const eol = tab ? (tab.eol === "\r\n" ? "CRLF" : "LF") : "";
 
-  const repoKey = repoForPath(repos, tab?.path) ?? (activeRepo && repos[activeRepo] ? activeRepo : Object.keys(repos)[0] ?? null);
+  const activeRoot = activeRootOf(roots, activeRootPath);
+  const projectRepo = activeRoot
+    ? (rootRepos[activeRoot.path] ?? repoForPath(repos, activeRoot.path))
+    : null;
+  const repoKey =
+    projectRepo ??
+    (activeRoot
+      ? null
+      : (repoForPath(repos, tab?.path) ??
+        (activeRepo && repos[activeRepo] ? activeRepo : Object.keys(repos)[0] ?? null)));
   const repo = repoKey ? repos[repoKey] : null;
   const changeCount = repo
     ? new Set([

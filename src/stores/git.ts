@@ -79,7 +79,7 @@ interface GitState {
   refresh: (repo?: string) => Promise<void>;
   refreshForPath: (path: string) => Promise<void>;
   refreshLog: (repo?: string) => Promise<void>;
-  setActiveRepo: (repo: string) => void;
+  setActiveRepo: (repo: string | null) => void;
   setSidebarMode: (mode: SidebarMode) => void;
   setGitView: (view: GitView) => void;
   setBranchPanelOpen: (open: boolean) => void;
@@ -176,9 +176,10 @@ export const useGit = create<GitState>((set, get) => {
       const startedAt = performance.now();
       const status = await gitStatus(repo);
       perfStat("git-status", performance.now() - startedAt);
+      // Don't fall back to another repo here: a non-Git active project intentionally
+      // leaves activeRepo null, and background refreshes must not undo that choice.
       set((s) => ({
         repos: { ...s.repos, [repo]: status },
-        activeRepo: s.activeRepo ?? repo,
       }));
     } catch (err) {
       setNotice(set, { kind: "error", text: formatError(err) });
@@ -279,7 +280,7 @@ export const useGit = create<GitState>((set, get) => {
 
     setActiveRepo(repo) {
       set({ activeRepo: repo });
-      if (!get().logs[repo]) void get().refreshLog(repo);
+      if (repo && !get().logs[repo]) void get().refreshLog(repo);
     },
 
     setSidebarMode(mode) {

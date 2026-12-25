@@ -1,6 +1,7 @@
 import { useState, type DragEvent } from "react";
 
 import type { PaneId } from "../../lib/editorStates";
+import { rootForPath } from "../../lib/project";
 import { useWorkspace } from "../../stores/workspace";
 
 interface DropTarget {
@@ -10,6 +11,7 @@ interface DropTarget {
 
 export function TabBar({ paneId }: { paneId: PaneId }) {
   const tabs = useWorkspace((s) => s.tabs);
+  const roots = useWorkspace((s) => s.roots);
   const paneActive = useWorkspace((s) => s.paneActive[paneId]);
   const requestCloseTab = useWorkspace((s) => s.requestCloseTab);
   const setActiveTab = useWorkspace((s) => s.setActiveTab);
@@ -81,6 +83,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
         {paneTabs.map((tab) => {
           const active = tab.id === paneActive;
           const isDropTarget = dropTarget?.tabId === tab.id;
+          const project = rootForPath(roots, tab.path);
           return (
             <div
               key={tab.id}
@@ -115,6 +118,14 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
                   className={`pointer-events-none absolute top-1 -bottom-0.5 w-0.5 bg-accent ${
                     dropTarget?.after ? "-right-1" : "-left-1"
                   }`}
+                />
+              )}
+              {project && (
+                <span
+                  aria-hidden
+                  title={`项目：${project.name}`}
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: project.color }}
                 />
               )}
               <span className="max-w-52 truncate">{tab.name}</span>

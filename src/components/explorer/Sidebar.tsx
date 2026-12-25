@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { fuzzyMatch } from "../../lib/fuzzy";
+import { activeRootOf } from "../../lib/project";
 import { copyText, formatError, revealInExplorer, type DirEntry } from "../../lib/tauri";
 import { useWorkspace, type RootFolder } from "../../stores/workspace";
 import { VirtualTree, type RowTarget } from "./VirtualTree";
@@ -185,13 +186,14 @@ function ConfirmDialog({
 }
 
 function FilterResults({
+  root,
   filter,
   onContextMenu,
 }: {
+  root: RootFolder;
   filter: string;
   onContextMenu: (target: RowTarget, x: number, y: number) => void;
 }) {
-  const roots = useWorkspace((s) => s.roots);
   const children = useWorkspace((s) => s.children);
   const openFile = useWorkspace((s) => s.openFile);
 
@@ -210,17 +212,15 @@ function FilterResults({
         }
       }
     };
-    for (const root of roots) {
-      const entries = children[root.path];
-      if (entries) walk(root, entries, "");
-    }
+    const entries = children[root.path];
+    if (entries) walk(root, entries, "");
     return out;
-  }, [filter, roots, children]);
+  }, [filter, root, children]);
 
   if (results.length === 0) {
     return (
       <div className="px-3 py-4 text-xs leading-relaxed text-muted">
-        已加载的文件中没有匹配项
+        当前项目已加载的文件中没有匹配项
         <br />
         （只筛选已展开目录；全局搜索用 Ctrl+P）
       </div>
@@ -255,6 +255,7 @@ function FilterResults({
 
 export function Sidebar() {
   const roots = useWorkspace((s) => s.roots);
+  const activeRootPath = useWorkspace((s) => s.activeRootPath);
   const settings = useWorkspace((s) => s.settings);
   const addRootDialog = useWorkspace((s) => s.addRootDialog);
   const removeRoot = useWorkspace((s) => s.removeRoot);
@@ -274,6 +275,8 @@ export function Sidebar() {
   const openMenu = (target: RowTarget, x: number, y: number) => {
     setMenu({ x, y, target });
   };
+
+  const activeRoot = activeRootOf(roots, activeRootPath);
 
   useEffect(() => {
     if (!menu) return;
@@ -331,7 +334,7 @@ export function Sidebar() {
     menuItems.push({ label: "在资源管理器中显示", run: () => handleReveal(path) });
     menuItems.push({ label: "复制路径", run: () => handleCopy(path) });
     if (target.kind === "root") {
-      menuItems.push({ label: "移除根目录", danger: true, run: () => void removeRoot(target.root.path) });
+      menuItems.push({ label: "关闭项目", danger: true, run: () => void removeRoot(target.root.path) });
     }
   }
 
@@ -345,8 +348,8 @@ export function Sidebar() {
           <button
             type="button"
             onClick={() => void addRootDialog()}
-            title="添加文件夹"
-            aria-label="添加文件夹"
+            title="打开项目文件夹…"
+            aria-label="打开项目文件夹"
             className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
           >
             <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4">
@@ -409,7 +412,7 @@ export function Sidebar() {
         </>
       )}
 
-      {roots.length > 0 && (
+      {activeRoot && (
         <div className="shrink-0 border-b border-line px-2 py-1.5">
           <div className="relative">
             <input
@@ -418,7 +421,7 @@ export function Sidebar() {
               onKeyDown={(e) => {
                 if (e.key === "Escape") setFilter("");
               }}
-              placeholder="筛选已加载文件…"
+              placeholder="筛选当前项目已加载文件…"
               className="h-7 w-full rounded border border-line bg-bg px-2 pr-6 text-xs text-ink outline-none placeholder:text-muted/70 focus:border-accent/70"
             />
             {filter && (
@@ -436,23 +439,24 @@ export function Sidebar() {
       )}
 
       <div className="min-h-0 flex-1">
-        {roots.length === 0 ? (
+        {!activeRoot ? (
           <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
             <p className="text-xs leading-relaxed text-muted">
-              尚未添加文件夹
+              尚未打开项目
               <br />
-              可同时添加多个项目，按根分组显示
+              在顶部栏点击「+」打开项目文件夹
             </p>
             <button
               type="button"
               onClick={() => void addRootDialog()}
+              aria-label="打开项目文件夹"
               className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-[#1a1405] hover:bg-accent-2"
             >
-              添加文件夹
+              打开项目
             </button>
           </div>
         ) : filter.trim() ? (
-          <FilterResults filter={filter} onContextMenu={openMenu} />
+          <FilterResults root={activeRoot} filter={filter} onContextMenu={openMenu} />
         ) : (
           <VirtualTree
             onContextMenu={openMenu}

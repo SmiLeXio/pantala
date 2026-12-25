@@ -19,6 +19,8 @@ export interface SessionTab {
 
 export interface SessionState {
   roots: RootConfig[];
+  /** Path of the active project tab. */
+  activeRoot?: string | null;
   tabs: SessionTab[];
   activePath: string | null;
   expanded: string[];
@@ -101,7 +103,8 @@ export function loadSession(): SessionState | null {
     const activePane: PaneId = data.activePane === "side" ? "side" : "main";
     const splitOpen = data.splitOpen === true;
 
-    return { roots, tabs, activePath, expanded, paneActive, activePane, splitOpen };
+    const activeRoot = typeof data.activeRoot === "string" ? data.activeRoot : null;
+    return { roots, activeRoot, tabs, activePath, expanded, paneActive, activePane, splitOpen };
   } catch {
     return null;
   }

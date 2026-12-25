@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { activeRootOf } from "../../lib/project";
 import type { DirEntry } from "../../lib/tauri";
 import { useWorkspace, type RootFolder } from "../../stores/workspace";
 
@@ -141,6 +142,7 @@ export function VirtualTree({
   onRemoveRoot,
 }: VirtualTreeProps) {
   const roots = useWorkspace((s) => s.roots);
+  const activeRootPath = useWorkspace((s) => s.activeRootPath);
   const expanded = useWorkspace((s) => s.expanded);
   const children = useWorkspace((s) => s.children);
   const activePath = useWorkspace((s) => {
@@ -150,7 +152,11 @@ export function VirtualTree({
   const toggleDir = useWorkspace((s) => s.toggleDir);
   const openFile = useWorkspace((s) => s.openFile);
 
-  const rows = useMemo(() => buildRows(roots, expanded, children), [roots, expanded, children]);
+  const activeRoot = activeRootOf(roots, activeRootPath);
+  const rows = useMemo(
+    () => (activeRoot ? buildRows([activeRoot], expanded, children) : []),
+    [activeRoot, expanded, children],
+  );
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -232,7 +238,7 @@ export function VirtualTree({
                       <path d="M8 7v3.5M6.25 8.75h3.5" />
                     </svg>
                   </IconButton>
-                  <IconButton title="移除根目录" onClick={() => onRemoveRoot(row.root)}>
+                  <IconButton title="关闭项目" onClick={() => onRemoveRoot(row.root)}>
                     <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
                       <path d="M4 4l8 8M12 4l-8 8" />
                     </svg>

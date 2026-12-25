@@ -300,7 +300,7 @@ export function CommandPalette() {
       },
       {
         id: "add-root",
-        title: "添加文件夹…",
+        title: "打开项目…",
         run: () => {
           close();
           void s().addRootDialog();

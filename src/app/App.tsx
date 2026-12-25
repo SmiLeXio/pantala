@@ -38,8 +38,8 @@ import {
 } from "../lib/layout";
 import { perfMark } from "../lib/perf";
 import { applyDocumentTheme, useResolvedDark } from "../lib/theme";
-import { repoForPath, useGit } from "../stores/git";
 import { useSearch, type ContentSearchPayload } from "../stores/search";
+import { useGit } from "../stores/git";
 import { useWorkspace, type FsChange } from "../stores/workspace";
 
 interface FsChangePayload {
@@ -136,13 +136,8 @@ function SidebarResizer({
       onLostPointerCapture={() => finish(true)}
       onDoubleClick={() => onCommit(clampSidebarWidth(SIDEBAR_DEFAULT_WIDTH, viewportWidth))}
       onKeyDown={onKeyDown}
-      className="group relative flex w-2 shrink-0 cursor-col-resize touch-none items-stretch justify-center outline-none"
-    >
-      <span
-        aria-hidden
-        className="my-3 w-px rounded-full bg-line transition-colors group-hover:bg-accent/60 group-focus-visible:bg-accent group-active:bg-accent"
-      />
-    </div>
+      className="relative flex w-2 shrink-0 cursor-col-resize touch-none items-stretch justify-center outline-none"
+    />
   );
 }
 
@@ -183,7 +178,7 @@ function EditorPane({ paneId }: { paneId: PaneId }) {
             <p className="max-w-sm text-[13px] leading-relaxed text-muted">
               {hasRoots
                 ? "从左侧文件树选择一个文件开始编辑，Ctrl+P 快速打开，Ctrl+Shift+P 打开命令面板。"
-                : "添加一个或多个文件夹开始编辑。Ctrl+S 保存，Ctrl+P 快速打开，Ctrl+Shift+P 命令面板。"}
+                : "打开一个或多个项目开始编辑。Ctrl+S 保存，Ctrl+P 快速打开，Ctrl+Shift+P 命令面板。"}
             </p>
             {!hasRoots && (
               <button
@@ -191,8 +186,11 @@ function EditorPane({ paneId }: { paneId: PaneId }) {
                 onClick={() => void addRootDialog()}
                 className="rounded-md bg-accent px-4 py-1.5 text-[13px] font-medium text-[#1a1405] hover:bg-accent-2"
               >
-                添加文件夹
+                打开项目
               </button>
+            )}
+            {hasRoots && (
+              <p className="text-[11px] text-muted/80">在顶部栏切换项目标签页</p>
             )}
           </div>
         )}
@@ -211,10 +209,6 @@ export default function App() {
   const sidebarVisible = useWorkspace((s) => s.sidebarVisible);
   const splitOpen = useWorkspace((s) => s.splitOpen);
   const sidebarMode = useGit((s) => s.sidebarMode);
-  const activeTabPath = useWorkspace(
-    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.path ?? null,
-  );
-  const repoKeys = useGit((s) => Object.keys(s.repos).join("\n"));
   const theme = useWorkspace((s) => s.settings.theme);
   const dark = useResolvedDark(theme);
   const title = useWorkspace((s) => {
@@ -251,13 +245,6 @@ export default function App() {
   useEffect(() => {
     applyDocumentTheme(dark);
   }, [dark]);
-
-  // Keep the active repository in sync with the focused file, where possible.
-  useEffect(() => {
-    if (!activeTabPath) return;
-    const repo = repoForPath(useGit.getState().repos, activeTabPath);
-    if (repo && useGit.getState().activeRepo !== repo) useGit.getState().setActiveRepo(repo);
-  }, [activeTabPath, repoKeys]);
 
   // Surface git notices in the bottom status bar as well.
   useEffect(() => {

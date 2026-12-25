@@ -1,7 +1,8 @@
 import { create } from "zustand";
 
+import { activeRootOf, normProjectPath, rootForPath } from "../lib/project";
 import { pickRootColor } from "../lib/colors";
-import { useGit } from "./git";
+import { repoForPath, useGit } from "./git";
 import { cursors, type CursorPos } from "../lib/cursors";
 import {
   editorStates,
@@ -92,6 +93,8 @@ interface PaneLayout {
 
 interface WorkspaceState {
   roots: RootFolder[];
+  /** Path of the active project tab shown in the explorer and Git sidebar. */
+  activeRootPath: string | null;
   children: Record<string, DirEntry[]>;
   expanded: Record<string, boolean>;
   loadingDirs: Record<string, boolean>;
@@ -133,6 +136,7 @@ interface WorkspaceState {
   addRootDialog: () => Promise<void>;
   addRoots: (paths: string[]) => Promise<void>;
   removeRoot: (path: string) => Promise<void>;
+  setActiveProject: (path: string) => void;
   restoreSession: () => Promise<void>;
   loadDir: (dir: string) => Promise<void>;
   refreshDir: (dir: string, silent?: boolean) => Promise<void>;
@@ -303,9 +307,76 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     await get().syncWatchers();
   };
 
+  const repoForRoot = (root: RootFolder | null): string | null => {
+    if (!root) return null;
+    const git = useGit.getState();
+    return git.rootRepos[root.path] ?? repoForPath(git.repos, root.path);
+  };
+
+  /** Switch the active project tab and keep Git/sidebar state in sync. */
+  const activateRoot = (
+    path: string | null,
+    opts: { persist?: boolean; refreshGit?: boolean } = {},
+  ) => {
+    const state = get();
+    const nextRoot = path
+      ? (state.roots.find((r) => normProjectPath(r.path) === normProjectPath(path)) ?? null)
+      : null;
+    const nextPath = nextRoot?.path ?? null;
+    if (state.activeRootPath === nextPath) {
+      if (nextRoot) {
+        const git = useGit.getState();
+        const repo = repoForRoot(nextRoot);
+        if (repo) {
+          if (git.activeRepo !== repo) git.setActiveRepo(repo);
+          if (opts.refreshGit) void git.refresh(repo);
+        }
+      }
+      if (opts.persist) get().persist();
+      return;
+    }
+    set({
+      activeRootPath: nextPath,
+      ...(nextRoot ? { expanded: { ...state.expanded, [nextRoot.path]: true } } : {}),
+    });
+    if (nextRoot) {
+      if (state.children[nextRoot.path] === undefined) void get().loadDir(nextRoot.path);
+      else if (opts.refreshGit) void get().refreshDir(nextRoot.path, true);
+      const git = useGit.getState();
+      const repo = repoForRoot(nextRoot);
+      if (repo) {
+        if (git.activeRepo !== repo) git.setActiveRepo(repo);
+        if (opts.refreshGit) void git.refresh(repo);
+      } else if (Object.keys(git.repos).length > 0) {
+        // The active project is not a Git repository; stop showing another project's repo.
+        git.setActiveRepo(null);
+      }
+    }
+    if (opts.persist) get().persist();
+  };
+
+  /** Follow the active file/root when the active editor tab changes. */
+  const followFileRoot = (path: string) => {
+    const root = rootForPath(get().roots, path);
+    if (root && root.path !== get().activeRootPath) activateRoot(root.path);
+  };
+
+  const syncActiveRepoAfterDiscover = () => {
+    const activeRoot = activeRootOf(get().roots, get().activeRootPath);
+    if (!activeRoot) return;
+    const git = useGit.getState();
+    const repo = repoForRoot(activeRoot);
+    if (repo) {
+      if (git.activeRepo !== repo) git.setActiveRepo(repo);
+    } else if (Object.keys(git.repos).length > 0) {
+      git.setActiveRepo(null);
+    }
+  };
+
   const focusTab = (id: string) => {
     const tab = get().tabs.find((t) => t.id === id);
     if (!tab) return;
+    followFileRoot(tab.path);
     set({
       paneActive: { ...get().paneActive, [tab.pane]: id },
       activePane: tab.pane,
@@ -331,6 +402,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
   return {
     roots: [],
+    activeRootPath: null,
     children: {},
     expanded: {},
     loadingDirs: {},
@@ -365,6 +437,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       await get().restoreSession();
       perfMark("session-restored");
       await useGit.getState().discover(get().roots.map((r) => r.path));
+      syncActiveRepoAfterDiscover();
       perfMark("init-done");
     },
 
@@ -480,7 +553,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     async openTerminalHere() {
       const state = get();
       const tab = state.tabs.find((t) => t.id === state.activeTabId);
-      const target = tab?.path ?? state.roots[0]?.path;
+      const activeRoot = activeRootOf(state.roots, state.activeRootPath);
+      const target = activeRoot?.path ?? tab?.path ?? state.roots[0]?.path;
       if (!target) {
         state.setStatus({ kind: "error", text: "没有可打开终端的工作区目录" });
         return;
@@ -512,10 +586,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     },
 
     persist() {
-      const { roots, expanded, tabs, paneActive, activePane, splitOpen, activeTabId } = get();
+      const { roots, activeRootPath, expanded, tabs, paneActive, activePane, splitOpen, activeTabId } = get();
       const pathOf = (id: string | null) => tabs.find((t) => t.id === id)?.path ?? null;
       saveSession({
         roots,
+        activeRoot: activeRootPath,
         tabs: tabs.map((t) => ({
           path: t.path,
           cursor: cursors.get(t.id) ?? null,
@@ -673,8 +748,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         set((s) => ({ roots: s.roots.filter((r) => !added.includes(r) || readable.includes(r)) }));
         await get().syncWatchers();
       }
+      if (readable.length > 0) activateRoot(readable[0].path);
       get().persist();
       await useGit.getState().discover(get().roots.map((r) => r.path));
+      syncActiveRepoAfterDiscover();
     },
 
     removeRoot: async (path) => {
@@ -691,8 +768,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         for (const key of Object.keys(loadingDirs)) {
           if (isSameOrInside(key, path)) delete loadingDirs[key];
         }
+        const roots = s.roots.filter((r) => normPath(r.path) !== normPath(path));
+        const activeRemoved =
+          s.activeRootPath !== null && normPath(s.activeRootPath) === normPath(path);
         return {
-          roots: s.roots.filter((r) => normPath(r.path) !== normPath(path)),
+          roots,
+          activeRootPath: activeRemoved ? (roots[0]?.path ?? null) : s.activeRootPath,
           children,
           expanded,
           loadingDirs,
@@ -701,6 +782,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       await get().syncWatchers();
       get().persist();
       await useGit.getState().discover(get().roots.map((r) => r.path));
+      syncActiveRepoAfterDiscover();
+    },
+
+    setActiveProject(path) {
+      activateRoot(path, { persist: true, refreshGit: true });
     },
 
     // -----------------------------------------------------------------------
@@ -720,6 +806,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       }
       set({
         roots,
+        activeRootPath: null,
         children: {},
         expanded,
         loadingDirs: {},
@@ -746,7 +833,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         const roots = s.roots.filter(
           (r) => !nextExpanded[r.path] || children[r.path] !== undefined,
         );
-        return { children, expanded: nextExpanded, roots };
+        const savedActive = session.activeRoot
+          ? roots.find((r) => normPath(r.path) === normPath(session.activeRoot as string))
+          : undefined;
+        const activePathRoot = rootForPath(roots, session.activePath);
+        const activeRootPath = savedActive?.path ?? activePathRoot?.path ?? roots[0]?.path ?? null;
+        return { children, expanded: nextExpanded, roots, activeRootPath };
       });
       if (get().roots.length === 0) return;
 
@@ -863,6 +955,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         });
         if (dupId) focusTab(dupId);
         else if (createdId) {
+          followFileRoot(path);
           get().persist();
           void useGit.getState().refreshForPath(path);
           perfStat("file-open", performance.now() - startedAt);
@@ -888,6 +981,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         activeTabId: s.paneActive[pane],
         cursor: cursorForTab(s.paneActive[pane]),
       });
+      const nextTab = get().tabs.find((t) => t.id === get().activeTabId);
+      if (nextTab) followFileRoot(nextTab.path);
       get().persistSoon();
     },
 
@@ -943,6 +1038,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         activePane: targetPane,
       });
       applyLayout(layout);
+      const moved = get().tabs.find((t) => t.id === tabId);
+      if (moved) followFileRoot(moved.path);
       get().persist();
     },
 

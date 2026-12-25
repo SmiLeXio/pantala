@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { useWorkspace } from "../stores/workspace";
+import { ProjectTabs } from "./ProjectTabs";
 
 type ResizeDirection =
   | "East"
@@ -49,12 +49,6 @@ export function WindowResizeHandles() {
 }
 
 export function TitleBar() {
-  const tabName = useWorkspace(
-    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.name ?? null,
-  );
-  const tabDirty = useWorkspace(
-    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.dirty ?? false,
-  );
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -99,29 +93,30 @@ export function TitleBar() {
 
   return (
     <header
-      className="relative flex h-8 shrink-0 items-center bg-transparent pr-0.5 select-none"
+      className="relative flex h-9 shrink-0 items-center bg-transparent pr-0.5 select-none"
       data-testid="title-bar"
     >
       <div
-        className="flex h-full min-w-0 flex-1 items-center gap-2 pl-0.5"
+        className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2"
         data-tauri-drag-region
-        onDoubleClick={toggleMaximize}
       >
-        <div className="pointer-events-none flex min-w-0 items-center gap-2" data-tauri-drag-region>
+        <div
+          className="pointer-events-none flex h-full shrink-0 items-center gap-2"
+          data-tauri-drag-region
+        >
           <span className="shrink-0 text-[12px] font-semibold tracking-wide text-ink">Pantala</span>
-          {tabName && (
-            <>
-              <span className="h-3 w-px shrink-0 bg-line" />
-              <span className="min-w-0 truncate text-[11px] text-muted">
-                {tabName}
-                {tabDirty && <span className="ml-1 text-accent">●</span>}
-              </span>
-            </>
-          )}
+          <span className="h-3 w-px shrink-0 bg-line" />
         </div>
+        <ProjectTabs />
+        <div
+          className="h-full min-w-4 flex-1"
+          data-tauri-drag-region
+          onDoubleClick={toggleMaximize}
+        />
       </div>
 
-      <div className="flex h-full shrink-0 items-center">
+      <div className="flex h-full shrink-0 items-center" data-window-controls>
+
         <button
           type="button"
           aria-label="最小化窗口"
