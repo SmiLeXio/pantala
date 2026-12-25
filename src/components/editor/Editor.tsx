@@ -94,14 +94,15 @@ const pantalaDark = EditorView.theme(
       backgroundColor: "#24242a",
       color: "#a6a6b2",
     },
+    /* Kept translucent so the selection layer behind the content stays visible on the cursor line. */
     ".cm-activeLine": {
-      backgroundColor: "#202026",
+      backgroundColor: "rgba(255, 255, 255, 0.035)",
     },
     "&.cm-focused": {
       outline: "none",
     },
-    ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
-      backgroundColor: "#333b4f",
+    ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, ::selection": {
+      backgroundColor: "#3a4660",
     },
     ".cm-cursor": {
       borderLeftColor: "#f0b429",
@@ -132,13 +133,14 @@ const pantalaLight = EditorView.theme(
       backgroundColor: "#e9e9ee",
       color: "#4b5565",
     },
+    /* Kept translucent so the selection layer behind the content stays visible on the cursor line. */
     ".cm-activeLine": {
-      backgroundColor: "#f6f6f8",
+      backgroundColor: "rgba(0, 0, 0, 0.028)",
     },
     "&.cm-focused": {
       outline: "none",
     },
-    ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
+    ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, ::selection": {
       backgroundColor: "#cfe0fb",
     },
     ".cm-cursor": {

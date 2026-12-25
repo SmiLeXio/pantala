@@ -54,7 +54,7 @@ export function StatusBar() {
   };
 
   return (
-    <footer className="flex h-6 shrink-0 items-center justify-between gap-4 border-t border-line bg-panel px-3 text-[11px] text-muted">
+    <footer className="flex h-6 shrink-0 items-center justify-between gap-4 border-t border-line bg-bg px-2.5 text-[11px] text-muted">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         {repo && (
           <div className="flex shrink-0 items-center gap-2">

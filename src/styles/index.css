@@ -6,6 +6,7 @@
   --color-panel: #1e1e23;
   --color-panel-2: #26262c;
   --color-line: #2f2f37;
+  --color-frame: #3a3a46;
   --color-ink: #e4e4e8;
   --color-muted: #9a9aa5;
   --color-accent: #f0b429;
@@ -54,6 +55,12 @@ body {
   user-select: text;
 }
 
+/* Keep the pointer consistent while dragging the sidebar divider. */
+body.col-resizing,
+body.col-resizing * {
+  cursor: col-resize !important;
+}
+
 /* Keep the stylesheet referenced so Tailwind always emits base utilities used above */
 .cm-editor .cm-content {
   caret-color: var(--color-accent);
@@ -66,6 +73,7 @@ body {
   --color-panel: #f4f4f6;
   --color-panel-2: #e9e9ee;
   --color-line: #e0e0e6;
+  --color-frame: #cfcfd8;
   --color-ink: #1f2430;
   --color-muted: #5f6b7d;
   --color-accent: #b7791f;

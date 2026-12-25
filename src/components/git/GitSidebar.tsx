@@ -389,7 +389,7 @@ export function GitSidebar() {
   const firstConflict = status?.conflicted[0] ?? null;
 
   return (
-    <aside className="relative flex w-72 shrink-0 flex-col border-r border-line bg-panel">
+    <aside className="relative flex h-full w-full min-w-0 flex-1 flex-col bg-panel">
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-line px-3">
         <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">
           源代码管理

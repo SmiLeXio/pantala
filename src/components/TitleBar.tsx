@@ -99,18 +99,15 @@ export function TitleBar() {
 
   return (
     <header
-      className="relative flex h-8 shrink-0 items-center border-b border-line bg-panel select-none"
+      className="relative flex h-8 shrink-0 items-center bg-transparent pr-0.5 select-none"
       data-testid="title-bar"
     >
       <div
-        className="flex h-full min-w-0 flex-1 items-center gap-2 px-2.5"
+        className="flex h-full min-w-0 flex-1 items-center gap-2 pl-0.5"
         data-tauri-drag-region
         onDoubleClick={toggleMaximize}
       >
         <div className="pointer-events-none flex min-w-0 items-center gap-2" data-tauri-drag-region>
-          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-accent text-[10px] font-bold text-[#1a1405]">
-            P
-          </span>
           <span className="shrink-0 text-[12px] font-semibold tracking-wide text-ink">Pantala</span>
           {tabName && (
             <>
@@ -124,13 +121,13 @@ export function TitleBar() {
         </div>
       </div>
 
-      <div className="flex h-full shrink-0 items-stretch">
+      <div className="flex h-full shrink-0 items-center">
         <button
           type="button"
           aria-label="最小化窗口"
           title="最小化"
           onClick={minimize}
-          className="flex h-full w-11 items-center justify-center text-muted hover:bg-panel-2 hover:text-ink"
+          className="flex h-7 w-9 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-ink"
         >
           <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
             <path d="M3 8.5h10" />
@@ -141,7 +138,7 @@ export function TitleBar() {
           aria-label={maximized ? "还原窗口" : "最大化窗口"}
           title={maximized ? "还原" : "最大化"}
           onClick={toggleMaximize}
-          className="flex h-full w-11 items-center justify-center text-muted hover:bg-panel-2 hover:text-ink"
+          className="flex h-7 w-9 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-ink"
         >
           {maximized ? (
             <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
@@ -159,7 +156,7 @@ export function TitleBar() {
           aria-label="关闭窗口"
           title="关闭"
           onClick={closeWindow}
-          className="flex h-full w-11 items-center justify-center text-muted hover:bg-[#e81123] hover:text-white"
+          className="flex h-7 w-9 items-center justify-center rounded-md text-muted hover:bg-[#e81123] hover:text-white"
         >
           <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.2">
             <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />

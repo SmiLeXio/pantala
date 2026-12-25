@@ -21,6 +21,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
 
   const paneTabs = tabs.filter((t) => t.pane === paneId);
+  if (paneTabs.length === 0 && paneId === "main") return null;
 
   const clearDrag = () => {
     setDragId(null);
@@ -66,8 +67,8 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
 
   return (
     <div
-      className={`flex h-9 shrink-0 items-stretch border-b border-line bg-panel ${
-        isActivePane ? "" : "opacity-95"
+      className={`flex h-9 shrink-0 items-center border-b border-line bg-panel ${
+        isActivePane ? "" : "opacity-90"
       }`}
       onDragOver={onBarDragOver}
       onDrop={onBarDrop}
@@ -75,7 +76,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
       <div
         role="tablist"
         aria-label={paneId === "side" ? "右侧分栏标签页" : "标签页"}
-        className="flex min-w-0 flex-1 items-stretch overflow-x-auto"
+        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1.5"
       >
         {paneTabs.map((tab) => {
           const active = tab.id === paneActive;
@@ -102,17 +103,17 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
               onDragEnd={clearDrag}
               onDragOver={(e) => onTabDragOver(e, tab.id)}
               onDrop={(e) => onTabDrop(e, tab.id)}
-              className={`group relative flex shrink-0 cursor-pointer items-center gap-1.5 border-r border-line px-3 text-[13px] transition-colors ${
+              className={`group relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[12.5px] transition-colors ${
                 active
-                  ? "bg-bg text-ink shadow-[inset_0_2px_0_0_var(--color-accent)]"
-                  : "bg-panel text-muted hover:bg-panel-2 hover:text-ink"
+                  ? "bg-panel-2 text-ink shadow-[inset_0_0_0_1px_var(--color-line)]"
+                  : "text-muted hover:bg-panel-2/60 hover:text-ink"
               } ${dragId === tab.id ? "opacity-50" : ""}`}
             >
               {isDropTarget && (
                 <span
                   aria-hidden
-                  className={`pointer-events-none absolute top-1 bottom-1 w-0.5 bg-accent ${
-                    dropTarget?.after ? "right-0" : "left-0"
+                  className={`pointer-events-none absolute top-1 -bottom-0.5 w-0.5 bg-accent ${
+                    dropTarget?.after ? "-right-1" : "-left-1"
                   }`}
                 />
               )}
@@ -135,7 +136,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
                   e.stopPropagation();
                   requestCloseTab(tab.id);
                 }}
-                className="ml-0.5 flex h-4 w-4 items-center justify-center rounded text-[13px] leading-none hover:bg-panel-2 hover:text-ink"
+                className="ml-0.5 flex h-4 w-4 items-center justify-center rounded text-[13px] leading-none hover:bg-line hover:text-ink"
               >
                 {tab.dirty ? (
                   <span className="h-2 w-2 rounded-full bg-accent group-hover:hidden" />
@@ -161,7 +162,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
           onClick={toggleSplit}
           title="关闭分栏 (Ctrl+\)"
           aria-label="关闭分栏"
-          className="flex w-8 shrink-0 items-center justify-center border-l border-line text-muted hover:bg-panel-2 hover:text-ink"
+          className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-ink"
         >
           <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.3">
             <rect x="2" y="3" width="12" height="10" rx="1.5" />

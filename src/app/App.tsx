@@ -1,6 +1,13 @@
-import { useEffect } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+import { ActivityRail } from "../components/ActivityRail";
 import { CommandPalette } from "../components/CommandPalette";
 import { ConflictBanner } from "../components/ConflictBanner";
 import { Editor } from "../components/editor/Editor";
@@ -21,6 +28,14 @@ import { ShortcutsPanel } from "../components/ShortcutsPanel";
 import { StatusBar } from "../components/StatusBar";
 import { TitleBar, WindowResizeHandles } from "../components/TitleBar";
 import type { PaneId } from "../lib/editorStates";
+import {
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  clampSidebarWidth,
+  loadSidebarWidth,
+  maxSidebarWidth,
+  saveSidebarWidth,
+} from "../lib/layout";
 import { perfMark } from "../lib/perf";
 import { applyDocumentTheme, useResolvedDark } from "../lib/theme";
 import { repoForPath, useGit } from "../stores/git";
@@ -29,6 +44,106 @@ import { useWorkspace, type FsChange } from "../stores/workspace";
 
 interface FsChangePayload {
   changes: FsChange[];
+}
+
+function SidebarResizer({
+  width,
+  viewportWidth,
+  onLive,
+  onCommit,
+}: {
+  width: number;
+  viewportWidth: number;
+  onLive: (width: number | null) => void;
+  onCommit: (width: number) => void;
+}) {
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const latestRef = useRef(width);
+  latestRef.current = width;
+  const maxWidth = maxSidebarWidth(viewportWidth);
+
+  const finish = (commit: boolean) => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    document.body.classList.remove("col-resizing");
+    if (commit) onCommit(clampSidebarWidth(latestRef.current));
+    else onLive(null);
+  };
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragRef.current = { startX: e.clientX, startWidth: width };
+    latestRef.current = width;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Pointer capture is best-effort; window-less drag still works while over the divider.
+    }
+    document.body.classList.add("col-resizing");
+  };
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const next = clampSidebarWidth(drag.startWidth + e.clientX - drag.startX, viewportWidth);
+    latestRef.current = next;
+    onLive(next);
+  };
+
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    latestRef.current = clampSidebarWidth(
+      drag.startWidth + e.clientX - drag.startX,
+      viewportWidth,
+    );
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Capture was not acquired.
+    }
+    finish(true);
+  };
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    let next: number | null = null;
+    if (e.key === "ArrowLeft") next = width - (e.shiftKey ? 48 : 16);
+    else if (e.key === "ArrowRight") next = width + (e.shiftKey ? 48 : 16);
+    else if (e.key === "Home") next = SIDEBAR_MIN_WIDTH;
+    else if (e.key === "End") next = maxWidth;
+    else if (e.key === "Enter") next = SIDEBAR_DEFAULT_WIDTH;
+    if (next === null) return;
+    e.preventDefault();
+    onCommit(clampSidebarWidth(next, viewportWidth));
+  };
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="调整侧边栏宽度"
+      aria-valuemin={SIDEBAR_MIN_WIDTH}
+      aria-valuemax={maxWidth}
+      aria-valuenow={width}
+      title="拖动调整宽度，双击重置"
+      tabIndex={0}
+      data-testid="sidebar-resizer"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => finish(false)}
+      onLostPointerCapture={() => finish(true)}
+      onDoubleClick={() => onCommit(clampSidebarWidth(SIDEBAR_DEFAULT_WIDTH, viewportWidth))}
+      onKeyDown={onKeyDown}
+      className="group relative flex w-2 shrink-0 cursor-col-resize touch-none items-stretch justify-center outline-none"
+    >
+      <span
+        aria-hidden
+        className="my-3 w-px rounded-full bg-line transition-colors group-hover:bg-accent/60 group-focus-visible:bg-accent group-active:bg-accent"
+      />
+    </div>
+  );
 }
 
 function EditorPane({ paneId }: { paneId: PaneId }) {
@@ -44,7 +159,7 @@ function EditorPane({ paneId }: { paneId: PaneId }) {
 
   return (
     <section
-      className="flex min-w-0 flex-1 flex-col"
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
       onMouseDownCapture={() => {
         const store = useWorkspace.getState();
         if (store.activePane !== paneId) store.setActivePane(paneId);
@@ -106,6 +221,23 @@ export default function App() {
     const tab = s.tabs.find((t) => t.id === s.activeTabId);
     return tab ? `${tab.dirty ? "● " : ""}${tab.name} — Pantala` : "Pantala";
   });
+  const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth);
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const shownSidebarWidth = dragWidth ?? clampSidebarWidth(sidebarWidth, viewportWidth);
+  const commitSidebarWidth = (next: number) => {
+    const clamped = clampSidebarWidth(next);
+    setSidebarWidth(clamped);
+    saveSidebarWidth(clamped);
+    setDragWidth(null);
+  };
 
   // Restore settings + last session once on startup.
   useEffect(() => {
@@ -297,28 +429,48 @@ export default function App() {
   }, [title]);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-bg text-[13px] text-ink select-none">
-      <TitleBar />
+    <div className="flex h-screen flex-col overflow-hidden border border-frame bg-bg text-[13px] text-ink select-none">
       <div className="flex min-h-0 flex-1">
-        {sidebarVisible &&
-          (sidebarMode === "git" ? (
-            <GitSidebar />
-          ) : sidebarMode === "search" ? (
-            <SearchPanel />
-          ) : (
-            <Sidebar />
-          ))}
-        <main className="relative flex min-w-0 flex-1">
-          <EditorPane paneId="main" />
-          {splitOpen && (
-            <>
-              <div className="w-px shrink-0 bg-line" />
-              <EditorPane paneId="side" />
-            </>
-          )}
-          <DiffView />
-          <ReviewView />
-        </main>
+        <ActivityRail />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <TitleBar />
+          <div className="flex min-h-0 flex-1 pr-1.5 pb-1.5">
+            {sidebarVisible && (
+              <>
+                <div
+                  className="flex min-w-0 shrink-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel"
+                  style={{ width: shownSidebarWidth }}
+                  data-testid="sidebar-card"
+                >
+                  {sidebarMode === "git" ? (
+                    <GitSidebar />
+                  ) : sidebarMode === "search" ? (
+                    <SearchPanel />
+                  ) : (
+                    <Sidebar />
+                  )}
+                </div>
+                <SidebarResizer
+                  width={shownSidebarWidth}
+                  viewportWidth={viewportWidth}
+                  onLive={setDragWidth}
+                  onCommit={commitSidebarWidth}
+                />
+              </>
+            )}
+            <main className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-[10px] border border-line bg-panel">
+              <EditorPane paneId="main" />
+              {splitOpen && (
+                <>
+                  <div className="w-px shrink-0 bg-line" />
+                  <EditorPane paneId="side" />
+                </>
+              )}
+              <DiffView />
+              <ReviewView />
+            </main>
+          </div>
+        </div>
       </div>
       <StatusBar />
       {quickOpenOpen && <QuickOpen />}

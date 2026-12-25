@@ -5,7 +5,7 @@
 - 方案文档：[docs/plan.md](docs/plan.md)
 - 命名记录：[docs/naming.md](docs/naming.md)
 
-## 当前状态：M0 + M1 + M2 + M3 + M4 + M5
+## 当前状态：M0 + M1 + M2 + M3 + M4 + M5 + 试用优化
 
 **M0 骨架**
 - Tauri 2 + Vite + React + TypeScript + Zustand + Tailwind CSS 4
@@ -50,7 +50,7 @@
 - 内容搜索（`Ctrl+Shift+F`）：Rust `ignore` 遍历全部工作区根 + `regex` crate 匹配，逐文件流式事件 `search://content` 推送，可取消；支持区分大小写 / 全词 / 正则；按文件分组可折叠、显示根徽章与匹配预览高亮；点击匹配打开文件并跳到对应行列；无效正则内联报错；跳过二进制与大于 5 MB 的文件，单文件 / 全局匹配数有上限
 - 文件名搜索跨项目：沿用 `Ctrl+P` 快速打开，跨所有根模糊搜索并在结果中显示「根/相对路径」
 - 命令面板新增「搜索: 全局内容搜索…」「Git: 审阅更改（逐块暂存 / 丢弃）」
-- 界面与体验同步优化：暗色主背景 `rgb(26,26,30)`，浅色主背景 `#ffffff`、浅色侧栏 / 标题栏 / 状态栏 `rgb(244,244,246)`，编辑器与滚动条配色同步；自建无边框标题栏（应用标识、当前文件与未保存圆点、拖拽 / 双击最大化、最小化 / 最大化(还原) / 关闭按钮、八方向透明缩放热区）；Git 远程操作、整组与行内操作、分支操作、差异视图工具栏及 hunk 操作等按钮图标化（保留 `aria-label` / `title`）；修复 `.git` 目录监听事件引发的刷新反馈循环
+- 界面与体验同步优化：暗色主背景 `rgb(26,26,30)`，浅色主背景 `#ffffff`、浅色侧栏 `rgb(244,244,246)`（顶部标题栏与底部状态栏后在试用优化中改为透明 / 轻量背景），编辑器与滚动条配色同步；自建无边框标题栏（应用标识、当前文件与未保存圆点、拖拽 / 双击最大化、最小化 / 最大化(还原) / 关闭按钮、八方向透明缩放热区）；Git 远程操作、整组与行内操作、分支操作、差异视图工具栏及 hunk 操作等按钮图标化（保留 `aria-label` / `title`）；修复 `.git` 目录监听事件引发的刷新反馈循环
 
 **M5 打磨发布**
 - 合并冲突指引：Git 侧栏显示冲突引导卡（冲突文件数 / 正在进行的合并、变基或拣选、三步解决指引、「打开冲突文件」与「放弃合并 / 变基 / 拣选」确认）；冲突行提供「编辑冲突文件」「标记已解决」图标按钮；后端 `git_abort_operation` 可回滚进行中的合并 / 变基 / 拣选
@@ -59,12 +59,12 @@
 - 错误态：全局 `ErrorBoundary` 捕获渲染错误并可复制错误信息 / 重新加载界面；差异视图加载失败提供「重试加载差异」；缺失文件与终端打开失败给出明确状态栏错误
 - 性能与调试：`?perf` 启动参数或 `F2` 打开性能面板，实时显示 FPS、最长帧、卡顿帧、单帧输入延迟、JS 堆内存、DOM 节点数，以及启动打点（`boot` / `first-frame` / `init-done` 等）和 `file-open` / `list-dir` / `git-status` / `search-first-result` / `search-total` 耗时；`window.__pantalaPerf` 供基准脚本读取
 - 性能优化：WebView2 关闭无用特性并启用 `--disable-gpu --in-process-gpu` 等参数降低空闲内存；内容搜索改为并行 `ignore` 遍历 + 字节正则 + 原子全局配额；`list_dir` 直接 `read_dir` 并直接应用 `.ignore` / `.gitignore` / `.git/info/exclude` / 全局 gitignore 规则（1000 目录一级列表从 ~800 ms 降到 ~20 ms）；`git status` 改用 libgit2 并跳过 IPC 传输绝对路径；大文件编辑延迟全文同步到 store，保存时从编辑器状态取最新文本，输入延迟稳定在一帧内
-- 打包与图标：新增 `assets/icon.svg` 并通过 `pnpm tauri icon` 生成 Windows / macOS 图标；NSIS + MSI 双语产物配置 publisher、描述、DeveloperTool 分类与 WebView2 下载引导；额外生成绿色便携版 zip
+- 打包与图标：桌面图标统一由 `assets/logo.png`（经 `assets/icon-source.png` 归一化）通过 `pnpm tauri icon` 生成；NSIS + MSI 双语产物配置 publisher、描述、DeveloperTool 分类、WebView2 下载引导与安装程序图标；额外生成绿色便携版 zip
 - 性能基准（release 构建，基准夹具见开发记录）：
 
 | 指标 | 目标 | 实测 |
 |---|---|---|
-| 安装包 | < 15 MB（MSI） | MSI **5.89 MiB**；NSIS 3.89 MiB；便携版 zip 5.0 MiB |
+| 安装包 | < 15 MB（MSI） | MSI **5.59 MiB**；NSIS 3.57 MiB；便携版 zip 4.7 MiB |
 | 冷启动到可输入 | < 0.8 s | 屏幕捕获启动到首帧绘制：全新配置 719 ms，复用配置 419–681 ms；页面内 `first-frame` 246–346 ms、`init-done` 294–564 ms（20 标签） |
 | 空闲内存（3 项目 / 20 标签） | < 120 MB | 私有工作集合计 **100.4 MB**（任务管理器「内存」口径；PrivatePageCount 合计 145.8 MB、WorkingSet 合计 414.2 MB） |
 | 打开 10 万文件仓库 | 侧栏首屏 < 300 ms，不卡 | `init-start → root-painted` **75.8 ms**，`list_dir` 一级 1000 目录 21 ms |
@@ -75,7 +75,15 @@
 
 > 说明：性能数值用 release 可执行文件 + CDP 基准脚本测得。CDP 调试端口会显著推迟 WebView2 导航开始时间，因此冷启动同时用无调试端口的外部屏幕采集核对；内存采用 Windows 任务管理器展示的私有工作集口径。基准在 Windows 11 / WebView2 上进行，不同机器与后台负载会有波动。
 
-E2E 回归：M5 43 项、M4 66 项、M3 59 项、M3-extra 22 项全部通过。
+E2E 回归：M5 43 项、M4 66 项、M3 59 项、M3-extra 22 项、试用优化专项 39 项全部通过（M4 中 2 项旧版不透明顶栏配色断言已按新版透明顶栏 + 卡片配色更新）。
+
+**试用反馈优化**
+- 框选渲染修复：`drawSelection` 的选区绘制在内容层之下，原先不透明的当前行背景会盖住光标所在行的选区。现将当前行高亮改为半透明，并按 CodeMirror 聚焦态选择器优先级设置选区颜色（深色 `#3a4660`、浅色 `#cfe0fb`）；从上往下、从下往上两个方向以及浅色主题下，光标所在行均显示与实际选区一致的高亮，复制内容与真实选区一致
+- 应用图标：用 `assets/logo.png`（黑圆角方块 + 白色蜻蜓 + 复眼头）归一化生成 `assets/icon-source.png`（1024×1024，裁切留白并保留透明圆角），通过 `pnpm tauri icon` 重新生成 32 / 64 / 128 / 128@2x / `icon.png` / `icon.ico` / `icon.icns` / `Square*Logo` / `StoreLogo` 全套图标；窗口左上角功能栏与 favicon 使用 `/logo.png`（256px 优化版）；重新构建后调试窗口、任务栏、release 可执行文件、NSIS 安装/卸载程序与 MSI 均使用该图标
+- UI 改版（参考图 2 风格，保持简约、轻量、克制）：
+  - 窗口四周 1px 细边框；左侧竖向功能栏承载 logo 与资源管理器 / 搜索 / 源代码管理 / 外部终端 / 键盘快捷键 / 设置入口（Git 入口带变更数徽标，点击当前模式可折叠侧栏，快捷键与状态栏入口保持可用）
+  - 资源管理器与编辑器改为 10px 圆角、1px 细边框、留缝的独立卡片（深色卡片 `#1e1e23`、主背景仍为 `rgb(26,26,30)`；浅色卡片 `rgb(244,244,246)`、主背景 `#ffffff`）；顶部标签收敛为编辑器卡片内的圆角 chip，状态栏更轻薄
+  - 卡片之间为可拖动竖向分隔条：宽度限制 200–520px 并随窗口宽度收窄（始终给编辑器留出可用空间）；支持键盘 `←/→`（16px）、`Shift+←/→`（48px）、`Home/End` 到最小/最大、双击或 `Enter` 重置 256px；宽度写入 `localStorage` 的布局项，重启后恢复；拖动时只更新本地显示，松手时持久化
 
 ## 开发
 
@@ -96,6 +104,7 @@ src/
   components/editor/       CodeMirror 封装、标签页、查找替换条
   components/git/          源代码管理侧栏、分支面板、差异视图、审阅模式、可编辑差异、提交详情
   components/TitleBar.tsx  自建标题栏（窗口控制 + 拖拽 + 边缘缩放）
+  components/ActivityRail.tsx 左侧竖向功能栏（logo、视图切换、终端/快捷键/设置）
   components/CommandPalette.tsx  命令面板（Ctrl+Shift+P）
   components/GotoLine.tsx        跳转到行（Ctrl+G）
   components/SearchPanel.tsx     全局内容搜索侧栏（Ctrl+Shift+F）
@@ -110,9 +119,10 @@ src/
   stores/workspace.ts      Zustand 工作区状态（多根、树缓存、标签/分栏、设置、文件操作）
   stores/git.ts            Zustand Git 状态（仓库状态、分支、日志、差异视图/审阅、hunk 操作、远程操作）
   stores/search.ts         Zustand 内容搜索状态（流式结果、选项、取消）
-  lib/                     Tauri 命令封装、语言懒加载、会话、设置、模糊匹配、编辑器状态/搜索/缩进指南/列选择/主题、diff 解析/高亮/提交图、性能打点
-  styles/index.css         深色 / 浅色主题与 Tailwind
-assets/icon.svg            应用图标源文件（1024×1024）
+  lib/                     Tauri 命令封装、语言懒加载、会话、设置、布局（侧栏宽度与边界）、模糊匹配、编辑器状态/搜索/缩进指南/列选择/主题、diff 解析/高亮/提交图、性能打点
+  styles/index.css         深色 / 浅色主题、窗口边框与 Tailwind
+assets/logo.png            应用 logo 原图（黑圆角方块 + 白色蜻蜓）
+assets/icon-source.png     归一化后的 1024 图标源，用于 `pnpm tauri icon assets/icon-source.png`
 src-tauri/
   src/commands/fs.rs       list_dir（直接 read_dir + ignore 规则）/ 读写 / 新建 / 重命名 / 回收站 / 资源管理器
   src/commands/git.rs      Git：libgit2 状态/仓库发现，CLI 分支 / 暂存 / 丢弃 / 补丁应用 / diff / 提交 / 日志 / 拉取推送 / 放弃合并
