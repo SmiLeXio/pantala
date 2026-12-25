@@ -267,12 +267,21 @@ export function Sidebar() {
   const renameEntry = useWorkspace((s) => s.renameEntry);
   const deleteEntry = useWorkspace((s) => s.deleteEntry);
   const setStatus = useWorkspace((s) => s.setStatus);
+  const revealRequest = useWorkspace((s) => s.revealRequest);
 
   const [filter, setFilter] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ path: string; name: string; isDir: boolean } | null>(null);
+
+  // A reveal request from a file tab menu needs the unfiltered tree view.
+  useEffect(() => {
+    if (!revealRequest) return;
+    setFilter("");
+    setSettingsOpen(false);
+    setMenu(null);
+  }, [revealRequest]);
 
   const openMenu = (target: RowTarget, x: number, y: number) => {
     setMenu({ x, y, target });

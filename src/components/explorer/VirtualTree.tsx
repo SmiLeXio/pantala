@@ -3,7 +3,7 @@ import { Cancel01Icon, ChevronRightIcon, FileAddIcon, FolderAddIcon } from "@hug
 
 import { FileGlyph } from "../FileIcon";
 import { UiIcon } from "../icons";
-import { activeRootOf } from "../../lib/project";
+import { activeRootOf, normProjectPath } from "../../lib/project";
 import type { DirEntry } from "../../lib/tauri";
 import { useWorkspace, type RootFolder } from "../../stores/workspace";
 
@@ -128,6 +128,7 @@ export function VirtualTree({
   });
   const toggleDir = useWorkspace((s) => s.toggleDir);
   const openFile = useWorkspace((s) => s.openFile);
+  const revealRequest = useWorkspace((s) => s.revealRequest);
 
   const activeRoot = activeRootOf(roots, activeRootPath);
   const rows = useMemo(
@@ -156,6 +157,21 @@ export function VirtualTree({
       if (containerRef.current) containerRef.current.scrollTop = 0;
     }
   }, [rows.length, scrollTop]);
+
+  // Reveal-from-tab-menu: center the requested file once its row exists.
+  useEffect(() => {
+    if (!revealRequest) return;
+    const wanted = normProjectPath(revealRequest.path);
+    const index = rows.findIndex(
+      (row) =>
+        (row.type === "file" || row.type === "dir") &&
+        normProjectPath(row.entry.path) === wanted,
+    );
+    if (index < 0) return;
+    const top = Math.max(0, index * ROW_HEIGHT - Math.max(0, (viewportH - ROW_HEIGHT) / 2));
+    setScrollTop(top);
+    if (containerRef.current) containerRef.current.scrollTop = top;
+  }, [revealRequest, rows, viewportH]);
 
   const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
   const end = Math.min(rows.length, Math.ceil((scrollTop + viewportH) / ROW_HEIGHT) + OVERSCAN);
@@ -256,13 +272,17 @@ export function VirtualTree({
             );
           }
 
-          const active = activePath !== null && activePath === row.entry.path;
+          const revealed =
+            !!revealRequest &&
+            normProjectPath(revealRequest.path) === normProjectPath(row.entry.path);
+          const active = (activePath !== null && activePath === row.entry.path) || revealed;
           return (
             <button
               type="button"
               key={row.key}
               style={{ ...style, paddingLeft: indent + 18 }}
               title={row.entry.path}
+              data-revealed={revealed ? "true" : undefined}
               onClick={() => void openFile(row.entry.path)}
               onContextMenu={(e) => {
                 e.preventDefault();

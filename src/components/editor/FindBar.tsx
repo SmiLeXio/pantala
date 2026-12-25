@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EditorView } from "@codemirror/view";
+import {
+  ArrowDown01Icon,
+  ArrowRight01Icon,
+  ArrowUp01Icon,
+  AsteriskIcon,
+  Cancel01Icon,
+  CaseSensitiveIcon,
+  TextSelectIcon,
+} from "@hugeicons/core-free-icons";
 
+import { UiIcon } from "../icons";
 import { subscribeTabChange } from "../../lib/editorStates";
 import {
   findNext,
@@ -139,7 +149,7 @@ export function FindBar({
       : `${summary.index > 0 ? summary.index : "?"}/${summary.total}${summary.truncated ? "+" : ""}`;
 
   const toggleClass = (active: boolean) =>
-    `flex h-6 min-w-6 items-center justify-center rounded px-1 text-[11px] font-medium ${
+    `flex h-6 w-6 items-center justify-center rounded ${
       active
         ? "bg-accent/25 text-accent-2 ring-1 ring-accent/50"
         : "text-muted hover:bg-panel hover:text-ink"
@@ -160,9 +170,14 @@ export function FindBar({
           aria-label="切换替换"
           aria-pressed={replace}
           onClick={onToggleReplace}
-          className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
         >
-          <span className={`inline-block transition-transform ${replace ? "rotate-90" : ""}`}>›</span>
+          <UiIcon
+            icon={ArrowRight01Icon}
+            size={14}
+            strokeWidth={1.7}
+            className={`transition-transform ${replace ? "rotate-90" : ""}`}
+          />
         </button>
         <div className="relative min-w-0 flex-1">
           <input
@@ -194,7 +209,7 @@ export function FindBar({
           onClick={() => update({ caseSensitive: !options.caseSensitive })}
           className={toggleClass(options.caseSensitive)}
         >
-          Aa
+          <UiIcon icon={CaseSensitiveIcon} size={15} strokeWidth={1.7} />
         </button>
         <button
           type="button"
@@ -204,7 +219,7 @@ export function FindBar({
           onClick={() => update({ wholeWord: !options.wholeWord })}
           className={toggleClass(options.wholeWord)}
         >
-          ab
+          <UiIcon icon={TextSelectIcon} size={15} strokeWidth={1.6} />
         </button>
         <button
           type="button"
@@ -214,17 +229,17 @@ export function FindBar({
           onClick={() => update({ regex: !options.regex })}
           className={toggleClass(options.regex)}
         >
-          .*
+          <UiIcon icon={AsteriskIcon} size={15} strokeWidth={1.7} />
         </button>
         <span className="mx-0.5 h-4 w-px bg-line" />
         <button type="button" title="上一个 (Shift+Enter)" aria-label="上一个" onClick={() => go(true)} className={toolButton}>
-          ↑
+          <UiIcon icon={ArrowUp01Icon} size={15} strokeWidth={1.7} />
         </button>
         <button type="button" title="下一个 (Enter)" aria-label="下一个" onClick={() => go(false)} className={toolButton}>
-          ↓
+          <UiIcon icon={ArrowDown01Icon} size={15} strokeWidth={1.7} />
         </button>
         <button type="button" title="关闭 (Esc)" aria-label="关闭查找" onClick={onClose} className={toolButton}>
-          ×
+          <UiIcon icon={Cancel01Icon} size={14} strokeWidth={1.7} />
         </button>
       </div>
       {replace && (

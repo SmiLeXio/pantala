@@ -66,14 +66,19 @@ function LineCell({
   side,
   loaded,
   sign,
+  wrap = false,
   className,
 }: {
   line: DiffLine | null;
   side: "old" | "new";
   loaded: LoadedDiff;
   sign: string;
+  wrap?: boolean;
   className?: string;
 }) {
+  const textClass = wrap
+    ? "min-w-0 flex-1 whitespace-pre-wrap pl-1 [overflow-wrap:anywhere]"
+    : "min-w-0 flex-1 whitespace-pre pl-1";
   if (!line) {
     return (
       <div
@@ -81,7 +86,7 @@ function LineCell({
       >
         <span className="w-11 shrink-0 select-none pr-2 text-right text-muted/50"> </span>
         <span className="w-4 shrink-0 select-none text-center text-muted/50"> </span>
-        <span className="min-w-0 flex-1 whitespace-pre pl-1"> </span>
+        <span className={textClass}> </span>
       </div>
     );
   }
@@ -105,7 +110,7 @@ function LineCell({
         {sign}
       </span>
       <span
-        className="min-w-0 flex-1 whitespace-pre pl-1"
+        className={textClass}
         // Highlight helper escapes all source text before wrapping it in spans.
         dangerouslySetInnerHTML={{ __html: lineHtml(line, side, loaded) }}
       />
@@ -583,15 +588,17 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
                   </span>
                 </div>
                 {split ? (
-                  <div className="min-w-max">
-                    <div className="sticky top-0 z-10 flex border-b border-line bg-panel text-[11px] text-muted">
-                      <div className="min-w-0 flex-1 border-r border-line px-3 py-1">
+                  <div className="w-full min-w-0">
+                    <div className="sticky top-0 z-10 flex w-full border-b border-line bg-panel text-[11px] text-muted">
+                      <div className="min-w-0 flex-1 basis-0 truncate border-r border-line px-3 py-1">
                         旧 · {loaded.pair.oldLabel}
                       </div>
-                      <div className="min-w-0 flex-1 px-3 py-1">新 · {loaded.pair.newLabel}</div>
+                      <div className="min-w-0 flex-1 basis-0 truncate px-3 py-1">
+                        新 · {loaded.pair.newLabel}
+                      </div>
                     </div>
                     {splitRows.map((hunk, hi) => (
-                      <div key={`${hunk.header}-${hi}`} className="min-w-max">
+                      <div key={`${hunk.header}-${hi}`} className="w-full min-w-0">
                         <HunkHeader
                           hunk={loaded.parsed.hunks[hi]}
                           index={hi}
@@ -605,11 +612,11 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
                         {hunk.rows.map((row, ri) => (
                           <div
                             key={`${hi}-${ri}`}
-                            className="flex border-b border-line/20"
+                            className="flex w-full min-w-0 border-b border-line/20"
                             data-diff-row="split"
                           >
                             <div
-                              className={`min-w-0 flex-1 border-r border-line/60 ${
+                              className={`min-w-0 flex-1 basis-0 border-r border-line/60 ${
                                 row.left?.kind === "del"
                                   ? "diff-del"
                                   : row.left?.kind === "add"
@@ -622,10 +629,11 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
                                 side="old"
                                 loaded={loaded}
                                 sign={row.left?.kind === "del" ? "-" : " "}
+                                wrap
                               />
                             </div>
                             <div
-                              className={`min-w-0 flex-1 ${
+                              className={`min-w-0 flex-1 basis-0 ${
                                 row.right?.kind === "add"
                                   ? "diff-add"
                                   : row.right?.kind === "del"
@@ -638,6 +646,7 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
                                 side="new"
                                 loaded={loaded}
                                 sign={row.right?.kind === "add" ? "+" : " "}
+                                wrap
                               />
                             </div>
                           </div>

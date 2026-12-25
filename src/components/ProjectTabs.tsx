@@ -1,18 +1,56 @@
+import { useState, type DragEvent } from "react";
 import { Cancel01Icon, PlusSignIcon } from "@hugeicons/core-free-icons";
 
 import { UiIcon } from "./icons";
 import { activeRootOf, projectInitials } from "../lib/project";
 import { useWorkspace } from "../stores/workspace";
 
+interface DropTarget {
+  path: string;
+  after: boolean;
+}
+
 /** Top-bar project tabs: one chip per opened project, like editor tabs. */
 export function ProjectTabs() {
   const roots = useWorkspace((s) => s.roots);
   const activeRootPath = useWorkspace((s) => s.activeRootPath);
   const setActiveProject = useWorkspace((s) => s.setActiveProject);
+  const reorderRoot = useWorkspace((s) => s.reorderRoot);
   const removeRoot = useWorkspace((s) => s.removeRoot);
   const addRootDialog = useWorkspace((s) => s.addRootDialog);
 
+  const [dragPath, setDragPath] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+
   const activeRoot = activeRootOf(roots, activeRootPath);
+
+  const clearDrag = () => {
+    setDragPath(null);
+    setDropTarget(null);
+  };
+
+  const draggedPath = (e: DragEvent): string | null =>
+    dragPath ?? (e.dataTransfer.getData("text/plain") || null);
+
+  const onTabDragOver = (e: DragEvent<HTMLDivElement>, path: string) => {
+    if (!dragPath || dragPath === path) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const rect = e.currentTarget.getBoundingClientRect();
+    const after = e.clientX > rect.left + rect.width / 2;
+    if (dropTarget?.path !== path || dropTarget.after !== after) {
+      setDropTarget({ path, after });
+    }
+  };
+
+  const onTabDrop = (e: DragEvent<HTMLDivElement>, path: string) => {
+    e.preventDefault();
+    const from = draggedPath(e);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const after = e.clientX > rect.left + rect.width / 2;
+    if (from && from !== path) reorderRoot(from, path, after);
+    clearDrag();
+  };
 
   return (
     <div className="flex min-w-0 items-center gap-1">
@@ -23,6 +61,7 @@ export function ProjectTabs() {
       >
         {roots.map((root) => {
           const selected = activeRoot?.path === root.path;
+          const isDropTarget = dropTarget?.path === root.path;
           return (
             <div
               key={root.path}
@@ -31,6 +70,7 @@ export function ProjectTabs() {
               aria-label={`项目 ${root.name}`}
               title={root.path}
               tabIndex={0}
+              draggable
               data-testid="project-tab"
               data-project-path={root.path}
               onClick={() => setActiveProject(root.path)}
@@ -40,12 +80,28 @@ export function ProjectTabs() {
                   setActiveProject(root.path);
                 }
               }}
-              className={`group flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md pr-1 pl-1 text-[12px] transition-colors outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)] ${
+              onDragStart={(e) => {
+                setDragPath(root.path);
+                e.dataTransfer.setData("text/plain", root.path);
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragEnd={clearDrag}
+              onDragOver={(e) => onTabDragOver(e, root.path)}
+              onDrop={(e) => onTabDrop(e, root.path)}
+              className={`group relative flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md pr-1 pl-1 text-[12px] transition-colors outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)] ${
                 selected
                   ? "bg-panel-2 text-ink shadow-[inset_0_0_0_1px_var(--color-line)]"
                   : "text-muted hover:bg-panel-2/60 hover:text-ink"
-              }`}
+              } ${dragPath === root.path ? "opacity-50" : ""}`}
             >
+              {isDropTarget && (
+                <span
+                  aria-hidden
+                  className={`pointer-events-none absolute top-0.5 -bottom-0.5 z-10 w-0.5 bg-accent ${
+                    dropTarget?.after ? "-right-1" : "-left-1"
+                  }`}
+                />
+              )}
               <span
                 aria-hidden
                 className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] text-[8.5px] leading-none font-bold tracking-tight"

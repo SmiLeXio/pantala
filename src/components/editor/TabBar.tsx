@@ -1,10 +1,22 @@
-import { useState, type DragEvent } from "react";
-import { PanelRightCloseIcon } from "@hugeicons/core-free-icons";
+import { useEffect, useState, type DragEvent } from "react";
+import {
+  Cancel01Icon,
+  CancelSquareIcon,
+  Copy01Icon,
+  CopySlashIcon,
+  Delete02Icon,
+  FolderOpenIcon,
+  FolderTreeIcon,
+  PanelRightCloseIcon,
+  PinIcon,
+  PinOffIcon,
+} from "@hugeicons/core-free-icons";
 
-import { UiIcon } from "../icons";
+import { UiIcon, type IconSvgElement } from "../icons";
 
 import type { PaneId } from "../../lib/editorStates";
 import { rootForPath } from "../../lib/project";
+import { copyText, formatError, revealInExplorer } from "../../lib/tauri";
 import { useWorkspace } from "../../stores/workspace";
 
 interface DropTarget {
@@ -12,11 +24,30 @@ interface DropTarget {
   after: boolean;
 }
 
+interface TabMenuState {
+  tabId: string;
+  x: number;
+  y: number;
+}
+
+interface TabMenuItem {
+  label: string;
+  icon: IconSvgElement;
+  run: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+  dividerBefore?: boolean;
+}
+
 export function TabBar({ paneId }: { paneId: PaneId }) {
   const tabs = useWorkspace((s) => s.tabs);
   const roots = useWorkspace((s) => s.roots);
   const paneActive = useWorkspace((s) => s.paneActive[paneId]);
   const requestCloseTab = useWorkspace((s) => s.requestCloseTab);
+  const requestCloseTabs = useWorkspace((s) => s.requestCloseTabs);
+  const togglePinTab = useWorkspace((s) => s.togglePinTab);
+  const revealInExplorerView = useWorkspace((s) => s.revealInExplorerView);
+  const setStatus = useWorkspace((s) => s.setStatus);
   const setActiveTab = useWorkspace((s) => s.setActiveTab);
   const reorderTab = useWorkspace((s) => s.reorderTab);
   const toggleSplit = useWorkspace((s) => s.toggleSplit);
@@ -24,6 +55,27 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
 
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+  const [menu, setMenu] = useState<TabMenuState | null>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest('[data-testid="tab-context-menu"]')) return;
+      setMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenu(null);
+    };
+    const onBlur = () => setMenu(null);
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [menu]);
 
   const paneTabs = tabs.filter((t) => t.pane === paneId);
   if (paneTabs.length === 0 && paneId === "main") return null;
@@ -70,117 +122,276 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
     clearDrag();
   };
 
-  return (
-    <div
-      className={`flex h-9 shrink-0 items-center border-b border-line bg-panel ${
-        isActivePane ? "" : "opacity-90"
-      }`}
-      onDragOver={onBarDragOver}
-      onDrop={onBarDrop}
-    >
-      <div
-        role="tablist"
-        aria-label={paneId === "side" ? "右侧分栏标签页" : "标签页"}
-        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1.5"
-      >
-        {paneTabs.map((tab) => {
-          const active = tab.id === paneActive;
-          const isDropTarget = dropTarget?.tabId === tab.id;
-          const project = rootForPath(roots, tab.path);
-          return (
-            <div
-              key={tab.id}
-              role="tab"
-              aria-selected={active}
-              draggable
-              title={`${tab.path}${tab.diskChanged ? "\n磁盘已变更" : ""}${tab.missing ? "\n文件已被删除" : ""}`}
-              onClick={() => setActiveTab(tab.id)}
-              onMouseDown={(e) => {
-                if (e.button === 1) {
-                  e.preventDefault();
-                  requestCloseTab(tab.id);
-                }
-              }}
-              onDragStart={(e) => {
-                setDragId(tab.id);
-                e.dataTransfer.setData("text/plain", tab.id);
-                e.dataTransfer.effectAllowed = "move";
-              }}
-              onDragEnd={clearDrag}
-              onDragOver={(e) => onTabDragOver(e, tab.id)}
-              onDrop={(e) => onTabDrop(e, tab.id)}
-              className={`group relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[12.5px] transition-colors ${
-                active
-                  ? "bg-panel-2 text-ink shadow-[inset_0_0_0_1px_var(--color-line)]"
-                  : "text-muted hover:bg-panel-2/60 hover:text-ink"
-              } ${dragId === tab.id ? "opacity-50" : ""}`}
-            >
-              {isDropTarget && (
-                <span
-                  aria-hidden
-                  className={`pointer-events-none absolute top-1 -bottom-0.5 w-0.5 bg-accent ${
-                    dropTarget?.after ? "-right-1" : "-left-1"
-                  }`}
-                />
-              )}
-              {project && (
-                <span
-                  aria-hidden
-                  title={`项目：${project.name}`}
-                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: project.color }}
-                />
-              )}
-              <span className="max-w-52 truncate">{tab.name}</span>
-              {tab.missing && (
-                <span title="文件已被删除" className="text-[11px] font-bold text-red-400">
-                  !
-                </span>
-              )}
-              {tab.diskChanged && !tab.missing && (
-                <span title="磁盘已变更" className="text-[11px] font-bold text-accent-2">
-                  ≠
-                </span>
-              )}
-              <button
-                type="button"
-                aria-label={tab.dirty ? "未保存" : `关闭 ${tab.name}`}
-                title={tab.dirty ? "有未保存的更改" : "关闭"}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  requestCloseTab(tab.id);
-                }}
-                className="ml-0.5 flex h-4 w-4 items-center justify-center rounded text-[13px] leading-none hover:bg-line hover:text-ink"
-              >
-                {tab.dirty ? (
-                  <span className="h-2 w-2 rounded-full bg-accent group-hover:hidden" />
-                ) : null}
-                <span
-                  className={
-                    tab.dirty
-                      ? "hidden group-hover:inline"
-                      : "opacity-50 group-hover:opacity-100"
-                  }
-                >
-                  ×
-                </span>
-              </button>
-            </div>
+  // --- context menu ---------------------------------------------------------
+  const menuTab = menu ? (tabs.find((t) => t.id === menu.tabId) ?? null) : null;
+  const menuItems: TabMenuItem[] = [];
+  if (menu && menuTab) {
+    const ordered = tabs.filter((t) => t.pane === menuTab.pane);
+    const idx = ordered.findIndex((t) => t.id === menuTab.id);
+    const act = (fn: () => void) => () => {
+      setMenu(null);
+      fn();
+    };
+    const closeCandidates = (ids: string[]) => ids.filter((id) => {
+      const t = ordered.find((x) => x.id === id);
+      return !!t && !t.pinned;
+    });
+    const others = closeCandidates(ordered.filter((t) => t.id !== menuTab.id).map((t) => t.id));
+    const right = closeCandidates(ordered.slice(idx + 1).map((t) => t.id));
+    const saved = closeCandidates(ordered.filter((t) => !t.dirty).map((t) => t.id));
+    const all = closeCandidates(ordered.map((t) => t.id));
+    const root = rootForPath(roots, menuTab.path);
+    const cleanRoot = root ? root.path.replace(/[\\/]+$/, "") : "";
+    const relPath = root
+      ? menuTab.path.slice(cleanRoot.length).replace(/^[\\/]+/, "")
+      : null;
+
+    menuItems.push({
+      label: "关闭",
+      icon: Cancel01Icon,
+      run: act(() => requestCloseTab(menuTab.id)),
+    });
+    menuItems.push(
+      {
+        label: "关闭其他",
+        icon: CancelSquareIcon,
+        disabled: others.length === 0,
+        run: act(() => requestCloseTabs(others)),
+      },
+      {
+        label: "关闭右侧标签页",
+        icon: PanelRightCloseIcon,
+        disabled: right.length === 0,
+        run: act(() => requestCloseTabs(right)),
+      },
+      {
+        label: "关闭已保存",
+        icon: Delete02Icon,
+        disabled: saved.length === 0,
+        run: act(() => requestCloseTabs(saved)),
+      },
+      {
+        label: "全部关闭",
+        icon: CancelSquareIcon,
+        disabled: all.length === 0,
+        danger: true,
+        run: act(() => requestCloseTabs(all)),
+      },
+      {
+        label: "复制路径",
+        icon: Copy01Icon,
+        dividerBefore: true,
+        run: act(() => {
+          void copyText(menuTab.path)
+            .then(() => setStatus({ kind: "info", text: "已复制路径" }))
+            .catch((err) => setStatus({ kind: "error", text: formatError(err) }));
+        }),
+      },
+      {
+        label: "复制相对路径",
+        icon: CopySlashIcon,
+        disabled: !relPath,
+        run: act(() => {
+          if (!relPath) return;
+          void copyText(relPath)
+            .then(() => setStatus({ kind: "info", text: "已复制相对路径" }))
+            .catch((err) => setStatus({ kind: "error", text: formatError(err) }));
+        }),
+      },
+      {
+        label: "在文件资源管理器中显示",
+        icon: FolderOpenIcon,
+        dividerBefore: true,
+        run: act(() => {
+          void revealInExplorer(menuTab.path).catch((err) =>
+            setStatus({ kind: "error", text: formatError(err) }),
           );
-        })}
+        }),
+      },
+      {
+        label: "在资源管理器视图中显示",
+        icon: FolderTreeIcon,
+        run: act(() => {
+          void revealInExplorerView(menuTab.path);
+        }),
+      },
+      {
+        label: menuTab.pinned ? "取消固定" : "固定",
+        icon: menuTab.pinned ? PinOffIcon : PinIcon,
+        dividerBefore: true,
+        run: act(() => togglePinTab(menuTab.id)),
+      },
+    );
+  }
+
+  return (
+    <>
+      <div
+        className={`flex h-9 shrink-0 items-center border-b border-line bg-panel ${
+          isActivePane ? "" : "opacity-90"
+        }`}
+        onDragOver={onBarDragOver}
+        onDrop={onBarDrop}
+      >
+        <div
+          role="tablist"
+          aria-label={paneId === "side" ? "右侧分栏标签页" : "标签页"}
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1.5"
+        >
+          {paneTabs.map((tab) => {
+            const active = tab.id === paneActive;
+            const isDropTarget = dropTarget?.tabId === tab.id;
+            const project = rootForPath(roots, tab.path);
+            return (
+              <div
+                key={tab.id}
+                role="tab"
+                aria-selected={active}
+                data-pinned={tab.pinned ? "true" : undefined}
+                draggable
+                title={`${tab.path}${tab.pinned ? "\n已固定" : ""}${tab.diskChanged ? "\n磁盘已变更" : ""}${tab.missing ? "\n文件已被删除" : ""}`}
+                onClick={() => setActiveTab(tab.id)}
+                onMouseDown={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    requestCloseTab(tab.id);
+                  }
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setMenu({ tabId: tab.id, x: e.clientX, y: e.clientY });
+                }}
+                onDragStart={(e) => {
+                  setDragId(tab.id);
+                  e.dataTransfer.setData("text/plain", tab.id);
+                  e.dataTransfer.effectAllowed = "move";
+                }}
+                onDragEnd={clearDrag}
+                onDragOver={(e) => onTabDragOver(e, tab.id)}
+                onDrop={(e) => onTabDrop(e, tab.id)}
+                data-testid="file-tab"
+                className={`group relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[12.5px] transition-colors ${
+                  active
+                    ? "bg-panel-2 text-ink shadow-[inset_0_0_0_1px_var(--color-line)]"
+                    : "text-muted hover:bg-panel-2/60 hover:text-ink"
+                } ${dragId === tab.id ? "opacity-50" : ""}`}
+              >
+                {isDropTarget && (
+                  <span
+                    aria-hidden
+                    className={`pointer-events-none absolute top-1 -bottom-0.5 w-0.5 bg-accent ${
+                      dropTarget?.after ? "-right-1" : "-left-1"
+                    }`}
+                  />
+                )}
+                {tab.pinned && (
+                  <UiIcon
+                    icon={PinIcon}
+                    size={12}
+                    strokeWidth={1.7}
+                    className="shrink-0 text-muted"
+                  />
+                )}
+                {project && (
+                  <span
+                    aria-hidden
+                    title={`项目：${project.name}`}
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: project.color }}
+                  />
+                )}
+                <span className="max-w-52 truncate">{tab.name}</span>
+                {tab.missing && (
+                  <span title="文件已被删除" className="text-[11px] font-bold text-red-400">
+                    !
+                  </span>
+                )}
+                {tab.diskChanged && !tab.missing && (
+                  <span title="磁盘已变更" className="text-[11px] font-bold text-accent-2">
+                    ≠
+                  </span>
+                )}
+                <button
+                  type="button"
+                  aria-label={tab.dirty ? "未保存" : `关闭 ${tab.name}`}
+                  title={tab.dirty ? "有未保存的更改" : "关闭"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    requestCloseTab(tab.id);
+                  }}
+                  className="ml-0.5 flex h-4 w-4 items-center justify-center rounded text-[13px] leading-none hover:bg-line hover:text-ink"
+                >
+                  {tab.dirty ? (
+                    <span className="h-2 w-2 rounded-full bg-accent group-hover:hidden" />
+                  ) : null}
+                  <span
+                    className={
+                      tab.dirty
+                        ? "hidden group-hover:inline"
+                        : "opacity-50 group-hover:opacity-100"
+                    }
+                  >
+                    ×
+                  </span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {paneId === "side" && (
+          <button
+            type="button"
+            onClick={toggleSplit}
+            title="关闭分栏 (Ctrl+\)"
+            aria-label="关闭分栏"
+            className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-ink"
+          >
+            <UiIcon icon={PanelRightCloseIcon} size={16} strokeWidth={1.6} />
+          </button>
+        )}
       </div>
 
-      {paneId === "side" && (
-        <button
-          type="button"
-          onClick={toggleSplit}
-          title="关闭分栏 (Ctrl+\)"
-          aria-label="关闭分栏"
-          className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-ink"
+      {menu && menuTab && (
+        <div
+          role="menu"
+          aria-label="文件标签菜单"
+          data-testid="tab-context-menu"
+          className="fixed z-[70] min-w-52 rounded-md border border-line bg-panel-2 py-1 text-[12.5px] text-ink shadow-2xl"
+          style={{
+            left: Math.min(menu.x, window.innerWidth - 230),
+            top: Math.min(menu.y, window.innerHeight - 32 * menuItems.length - 16),
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
         >
-          <UiIcon icon={PanelRightCloseIcon} size={16} strokeWidth={1.6} />
-        </button>
+          {menuItems.map((item) => (
+            <div key={item.label}>
+              {item.dividerBefore && <div className="my-1 h-px bg-line" />}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={item.disabled}
+                onClick={item.run}
+                className={`flex h-7 w-full items-center gap-2 px-2.5 text-left disabled:cursor-default disabled:opacity-40 ${
+                  item.danger
+                    ? "text-red-400 hover:bg-red-500/10 disabled:hover:bg-transparent"
+                    : "text-ink hover:bg-panel disabled:hover:bg-transparent"
+                }`}
+              >
+                <UiIcon
+                  icon={item.icon}
+                  size={14}
+                  strokeWidth={1.6}
+                  className="shrink-0 text-muted"
+                />
+                <span className="truncate">{item.label}</span>
+              </button>
+            </div>
+          ))}
+        </div>
       )}
-    </div>
+    </>
   );
 }

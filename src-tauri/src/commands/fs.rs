@@ -510,3 +510,48 @@ pub fn reveal_in_explorer(path: String) -> Result<(), AppError> {
     }
     Ok(())
 }
+
+/// Open an http(s) URL in the user's default browser (terminal Ctrl+click links).
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), AppError> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Err(AppError::new(
+            "SHELL.INVALID_URL",
+            format!("不是有效的 http / https 链接：{}", url),
+        ));
+    }
+    let open_err = |e: std::io::Error| AppError {
+        code: "SHELL.OPEN_URL".to_string(),
+        message: format!("打开链接失败：{}", trimmed),
+        detail: Some(e.to_string()),
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("rundll32.exe")
+            .arg("url.dll,FileProtocolHandler")
+            .arg(trimmed)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(open_err)?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(open_err)?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(open_err)?;
+    }
+    Ok(())
+}

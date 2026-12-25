@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import {
   Cancel01Icon,
@@ -11,6 +12,7 @@ import {
 
 import { UiIcon } from "../icons";
 import { activeRootOf } from "../../lib/project";
+import { formatError, openExternalUrl } from "../../lib/tauri";
 import { useResolvedDark } from "../../lib/theme";
 import { attachTerminalSink, useTerminals, type TerminalTab } from "../../stores/terminal";
 import { useWorkspace } from "../../stores/workspace";
@@ -85,6 +87,26 @@ function TerminalSession({
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    const openLink = (url: string) => {
+      void openExternalUrl(url).catch((err) => {
+        useWorkspace.getState().setStatus({
+          kind: "error",
+          text: `无法打开链接：${formatError(err)}`,
+        });
+      });
+    };
+    const linkModifier = (event: MouseEvent) => event.ctrlKey || event.metaKey;
+    const activateLink = (event: MouseEvent, url: string) => {
+      if (!linkModifier(event)) return;
+      event.preventDefault();
+      openLink(url);
+    };
+    const openHyperlink = (event: MouseEvent, url: string) => {
+      if (!linkModifier(event)) return;
+      event.preventDefault();
+      openLink(url);
+    };
+
     const term = new Terminal({
       fontSize: 13,
       fontFamily: '"Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace',
@@ -93,9 +115,14 @@ function TerminalSession({
       lineHeight: 1.15,
       scrollback: 5000,
       theme: darkRef.current ? DARK_THEME : LIGHT_THEME,
+      linkHandler: {
+        activate: activateLink,
+      },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    const webLinks = new WebLinksAddon(openHyperlink);
+    term.loadAddon(webLinks);
     term.open(host);
     termRef.current = term;
     fitRef.current = fit;

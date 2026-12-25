@@ -63,6 +63,8 @@ export const deletePath = (path: string) => invoke<void>("delete_path", { path }
 
 export const revealInExplorer = (path: string) => invoke<void>("reveal_in_explorer", { path });
 
+export const openExternalUrl = (url: string) => invoke<void>("open_external_url", { url });
+
 export const setWatchRoots = (roots: string[]) => invoke<void>("set_watch_roots", { roots });
 
 export const watchDir = (path: string) => invoke<void>("watch_dir", { path });

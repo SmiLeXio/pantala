@@ -358,7 +358,10 @@ export function BranchPanel() {
       });
     }
 
-    const local = loadedBranches
+    // Show branch rows only once the worktree list is in too, so branches
+    // checked out elsewhere are always annotated with their worktree.
+    const listed = loadedBranches && loadedWorktrees;
+    const local = listed
       ? branches.filter(
           (b) =>
             !b.remote &&
@@ -479,8 +482,23 @@ export function BranchPanel() {
           setBranchPanelOpen(false);
           return;
         }
-        if (item.usedBy) {
-          await openWorktree(item.usedBy.path);
+        // The worktree list loads alongside branches; if the user picks a
+        // branch before it arrives, wait for it so a branch checked out in
+        // another worktree switches projects instead of failing checkout.
+        let usedBy = item.usedBy;
+        if (!usedBy && useGit.getState().worktreesRepo !== repo) {
+          await loadWorktrees(repo);
+        }
+        if (!usedBy) {
+          const gs = useGit.getState();
+          if (gs.worktreesRepo === repo) {
+            usedBy = gs.worktrees.find(
+              (w) => w.branch === b.name && !w.current && normPath(w.path) !== normPath(repo),
+            );
+          }
+        }
+        if (usedBy) {
+          await openWorktree(usedBy.path);
           setBranchPanelOpen(false);
           return;
         }

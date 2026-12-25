@@ -15,6 +15,7 @@ export interface SessionTab {
   cursor: CursorPos | null;
   scrollTop?: number;
   pane?: PaneId;
+  pinned?: boolean;
 }
 
 export interface SessionState {
@@ -74,6 +75,7 @@ export function loadSession(): SessionState | null {
                 : null,
             scrollTop: typeof t.scrollTop === "number" ? t.scrollTop : undefined,
             pane: t.pane === "side" ? ("side" as const) : ("main" as const),
+            pinned: t.pinned === true,
           }))
       : [];
 

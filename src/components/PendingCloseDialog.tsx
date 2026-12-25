@@ -2,6 +2,7 @@ import { useWorkspace } from "../stores/workspace";
 
 export function PendingCloseDialog() {
   const tab = useWorkspace((s) => s.tabs.find((t) => t.id === s.pendingCloseTabId) ?? null);
+  const queued = useWorkspace((s) => s.pendingCloseQueue.length);
   const confirmClose = useWorkspace((s) => s.confirmCloseTab);
   const cancelClose = useWorkspace((s) => s.cancelCloseTab);
   if (!tab) return null;
@@ -18,6 +19,9 @@ export function PendingCloseDialog() {
         onMouseDown={(e) => e.stopPropagation()}
       >
         <p className="text-sm text-ink">「{tab.name}」有未保存的更改，仍要关闭吗？</p>
+        {queued > 0 && (
+          <p className="mt-1.5 text-xs text-muted">之后还有 {queued} 个未保存标签等待确认。</p>
+        )}
         <div className="mt-4 flex justify-end gap-2 text-[13px]">
           <button
             type="button"

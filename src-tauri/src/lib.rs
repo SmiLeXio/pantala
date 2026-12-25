@@ -5,8 +5,8 @@ use tauri::webview::{PermissionKind, PermissionResponse};
 
 use commands::clipboard::copy_to_clipboard;
 use commands::fs::{
-    create_dir, create_file, delete_path, list_dir, read_file, rename_path, reveal_in_explorer,
-    settings_path, write_file_atomic,
+    create_dir, create_file, delete_path, list_dir, open_external_url, read_file, rename_path,
+    reveal_in_explorer, settings_path, write_file_atomic,
 };
 use commands::git::{
     git_abort_operation, git_apply_patch, git_branches, git_change_stats, git_checkout, git_commit,
@@ -44,6 +44,7 @@ pub fn run() {
             rename_path,
             delete_path,
             reveal_in_explorer,
+            open_external_url,
             set_watch_roots,
             watch_dir,
             unwatch_dir,

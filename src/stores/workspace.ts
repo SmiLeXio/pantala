@@ -66,6 +66,8 @@ export interface Tab {
   /** Line ending to use when saving back (`\n` or `\r\n`). */
   eol: string;
   pane: PaneId;
+  /** Pinned tabs stay at the left of their pane and are skipped by bulk close actions. */
+  pinned: boolean;
 }
 
 export interface StatusMessage {
@@ -116,6 +118,9 @@ interface WorkspaceState {
   settingsOpen: boolean;
   gotoOpen: boolean;
   pendingCloseTabId: string | null;
+  /** Remaining dirty tabs awaiting confirmation after a bulk close action. */
+  pendingCloseQueue: string[];
+  revealRequest: { path: string; seq: number } | null;
   findRequest: FindRequest | null;
   shortcutsOpen: boolean;
   perfOpen: boolean;
@@ -138,6 +143,8 @@ interface WorkspaceState {
   addRoots: (paths: string[]) => Promise<void>;
   removeRoot: (path: string) => Promise<void>;
   setActiveProject: (path: string) => void;
+  /** Move a project tab before/after another one; order is persisted in the session. */
+  reorderRoot: (path: string, targetPath: string, after: boolean) => void;
   restoreSession: () => Promise<void>;
   loadDir: (dir: string) => Promise<void>;
   refreshDir: (dir: string, silent?: boolean) => Promise<void>;
@@ -153,8 +160,12 @@ interface WorkspaceState {
   markDirty: (id: string) => void;
   closeTab: (id: string) => void;
   requestCloseTab: (id: string) => void;
+  requestCloseTabs: (ids: string[]) => void;
   confirmCloseTab: () => void;
   cancelCloseTab: () => void;
+  togglePinTab: (id: string) => void;
+  /** Switch to the explorer sidebar and scroll/reveal a file in the tree. */
+  revealInExplorerView: (path: string) => Promise<void>;
   saveActive: () => Promise<void>;
   saveTab: (id: string, silent?: boolean) => Promise<void>;
   setCursorPos: (line: number, col: number) => void;
@@ -246,6 +257,9 @@ function normalizePanes(input: {
     };
     paneActive = { main: resolve("main"), side: resolve("side") };
   }
+  // Pinned tabs always lead their pane; Array.prototype.sort is stable so the
+  // relative order of pinned tabs (and of unpinned tabs) is preserved.
+  tabs = [...tabs].sort((a, b) => Number(b.pinned) - Number(a.pinned));
   const activeTabId = paneActive[activePane] ?? null;
   return { tabs, paneActive, splitOpen, activePane, activeTabId };
 }
@@ -423,6 +437,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     settingsOpen: false,
     gotoOpen: false,
     pendingCloseTabId: null,
+    pendingCloseQueue: [],
+    revealRequest: null,
     findRequest: null,
     shortcutsOpen: false,
     perfOpen: isPerfRequested(),
@@ -604,6 +620,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           cursor: cursors.get(t.id) ?? null,
           scrollTop: scrollTops.get(t.id),
           pane: t.pane,
+          pinned: t.pinned,
         })),
         activePath: tabs.find((t) => t.id === activeTabId)?.path ?? null,
         expanded: Object.keys(expanded).filter((k) => expanded[k]),
@@ -797,6 +814,29 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       activateRoot(path, { persist: true, refreshGit: true });
     },
 
+    reorderRoot(path, targetPath, after) {
+      const from = get().roots.findIndex(
+        (r) => normProjectPath(r.path) === normProjectPath(path),
+      );
+      if (from < 0) return;
+      const targetIdxBefore = get().roots.findIndex(
+        (r) => normProjectPath(r.path) === normProjectPath(targetPath),
+      );
+      if (targetIdxBefore < 0 || targetIdxBefore === from) return;
+      const roots = [...get().roots];
+      const [moving] = roots.splice(from, 1);
+      const targetIdx = roots.findIndex(
+        (r) => normProjectPath(r.path) === normProjectPath(targetPath),
+      );
+      if (targetIdx < 0) {
+        roots.splice(from, 0, moving);
+        return;
+      }
+      roots.splice(targetIdx + (after ? 1 : 0), 0, moving);
+      set({ roots });
+      get().persist();
+    },
+
     // -----------------------------------------------------------------------
     // Session restore
     // -----------------------------------------------------------------------
@@ -883,6 +923,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           encoding: file.encoding,
           eol: file.eol,
           pane,
+          pinned: saved.pinned === true,
         });
         pathToTab.push({ path: saved.path, pane, id });
       }
@@ -944,6 +985,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
             encoding: file.encoding,
             eol: file.eol,
             pane,
+            pinned: false,
           };
           createdId = tab.id;
           const layout = normalizePanes({
@@ -1113,18 +1155,94 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     requestCloseTab(id) {
       const tab = get().tabs.find((t) => t.id === id);
       if (!tab) return;
-      if (tab.dirty) set({ pendingCloseTabId: id });
+      if (tab.dirty) set({ pendingCloseTabId: id, pendingCloseQueue: [] });
       else get().closeTab(id);
+    },
+
+    requestCloseTabs(ids) {
+      const seen = new Set<string>();
+      const dirty: string[] = [];
+      for (const id of ids) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const tab = get().tabs.find((t) => t.id === id);
+        if (!tab) continue;
+        if (tab.dirty) dirty.push(id);
+        else get().closeTab(id);
+      }
+      if (dirty.length > 0) {
+        set({ pendingCloseTabId: dirty[0], pendingCloseQueue: dirty.slice(1) });
+      }
     },
 
     confirmCloseTab() {
       const id = get().pendingCloseTabId;
-      set({ pendingCloseTabId: null });
       if (id) get().closeTab(id);
+      let queue = get().pendingCloseQueue;
+      let nextId: string | null = null;
+      while (queue.length > 0 && !nextId) {
+        const [candidate, ...rest] = queue;
+        queue = rest;
+        const tab = get().tabs.find((t) => t.id === candidate);
+        if (!tab) continue;
+        if (tab.dirty) nextId = candidate;
+        else get().closeTab(candidate);
+      }
+      set({ pendingCloseTabId: nextId, pendingCloseQueue: queue });
     },
 
     cancelCloseTab() {
-      set({ pendingCloseTabId: null });
+      set({ pendingCloseTabId: null, pendingCloseQueue: [] });
+    },
+
+    togglePinTab(id) {
+      const s = get();
+      const tab = s.tabs.find((t) => t.id === id);
+      if (!tab) return;
+      const tabs = s.tabs.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t));
+      const layout = normalizePanes({
+        tabs,
+        paneActive: s.paneActive,
+        splitOpen: s.splitOpen,
+        activePane: s.activePane,
+      });
+      applyLayout(layout);
+      get().persist();
+    },
+
+    async revealInExplorerView(path) {
+      const root = rootForPath(get().roots, path);
+      if (!root) {
+        get().setStatus({ kind: "error", text: "文件不在当前工作区中" });
+        return;
+      }
+      if (normProjectPath(get().activeRootPath ?? "") !== normProjectPath(root.path)) {
+        activateRoot(root.path, { persist: true });
+      }
+      if (!get().sidebarVisible) set({ sidebarVisible: true });
+      useGit.getState().setSidebarMode("explorer");
+
+      const cleanRoot = root.path.replace(/[\\/]+$/, "");
+      const tail = path.slice(cleanRoot.length).replace(/^[\\/]+/, "");
+      const sep = path.includes("\\") ? "\\" : "/";
+      const parts = tail.split(/[\\/]/).filter(Boolean);
+      const dirs: string[] = [root.path];
+      let cur = cleanRoot;
+      for (let i = 0; i < parts.length - 1; i += 1) {
+        cur += sep + parts[i];
+        dirs.push(cur);
+      }
+      set((s) => {
+        const expanded = { ...s.expanded };
+        for (const dir of dirs) expanded[dir] = true;
+        return { expanded };
+      });
+      for (const dir of dirs) {
+        if (get().children[dir] === undefined) await get().loadDir(dir);
+      }
+      set((s) => ({
+        revealRequest: { path, seq: (s.revealRequest?.seq ?? 0) + 1 },
+      }));
     },
 
     saveActive: async () => {
