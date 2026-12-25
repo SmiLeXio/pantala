@@ -4,50 +4,46 @@ import {
   ArrowDownToLineIcon,
   CancelCircleIcon,
   CheckIcon,
+  CheckmarkSquare02Icon,
+  ChevronDownIcon,
   ChevronRightIcon,
   CloudDownloadIcon,
   EyeIcon,
-  Folder01Icon,
+  FileAddIcon,
+  FileEditIcon,
+  FileRemoveIcon,
+  FileSyncIcon,
   GitBranchIcon,
-  HistoryIcon,
+  GitCompareIcon,
   InboxDownloadIcon,
   InboxUploadIcon,
-  MinusSignIcon,
   MinusSignSquareIcon,
   PencilEdit02Icon,
   Refresh01Icon,
   Search01Icon,
-  SparklesIcon,
+  SquareIcon,
   Undo02Icon,
+  UserIcon,
 } from "@hugeicons/core-free-icons";
 
-import { UiIcon } from "../icons";
-import { computeGraph, graphColor, type GraphRow } from "../../lib/gitGraph";
+import { UiIcon, type IconSvgElement } from "../icons";
 import { activeRootOf } from "../../lib/project";
-import { repoForPath, useGit } from "../../stores/git";
+import { gitChangeStats } from "../../lib/tauri";
+import { baseName, dirName, repoForPath, useGit, type ReviewScope } from "../../stores/git";
 import { useSearch } from "../../stores/search";
 import { useWorkspace } from "../../stores/workspace";
-import type { GitChange, GitRepoStatus } from "../../lib/tauri";
+import type { GitDiffMode, GitRepoStatus } from "../../lib/tauri";
 
-const STATUS_COLOR: Record<string, string> = {
-  M: "text-accent-2",
-  A: "text-emerald-400",
-  D: "text-red-400",
-  R: "text-sky-400",
-  C: "text-sky-400",
-  T: "text-muted",
-  U: "text-emerald-400",
-  "!": "text-red-400",
+type ChangeScope = ReviewScope;
+type CommitMode = "tracked" | "staged";
+type MenuKind = "scope" | "stage" | "commit" | "fetch" | null;
+type ChangeGroupKey = "tracked" | "untracked";
+
+const SCOPE_LABEL: Record<ChangeScope, string> = {
+  all: "未提交",
+  staged: "已暂存",
+  unstaged: "未暂存",
 };
-
-const STATUS_TEXT: Record<string, string> = {
-  "?": "U",
-  "!": "!",
-};
-
-function displayStatus(status: string): string {
-  return STATUS_TEXT[status] ?? status.toUpperCase();
-}
 
 const OP_LABEL: Record<string, string> = {
   merge: "合并",
@@ -55,94 +51,74 @@ const OP_LABEL: Record<string, string> = {
   "cherry-pick": "拣选",
 };
 
-function shortRepoName(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+interface FileStat {
+  additions: number;
+  deletions: number;
 }
 
-function shortTime(iso: string): string {
+type StatMap = Record<string, FileStat>;
+
+const EMPTY_STATS: StatMap = {};
+/**
+ * Eager `git diff --numstat` over a huge changeset (e.g. 5000 files) can take
+ * seconds, so per-row stats are only computed for ordinary-sized change sets.
+ */
+const STATS_FILE_LIMIT = 200;
+
+interface TrackedRow {
+  group: "tracked";
+  path: string;
+  absPath: string;
+  status: string;
+  staged: boolean;
+  unstaged: boolean;
+  conflicted: boolean;
+}
+
+interface UntrackedRow {
+  group: "untracked";
+  path: string;
+  absPath: string;
+  status: string;
+  staged: boolean;
+  unstaged: boolean;
+  conflicted: boolean;
+}
+
+type ChangeRowData = TrackedRow | UntrackedRow;
+
+function uniquePaths(items: { path: string }[]): string[] {
+  return [...new Set(items.map((c) => c.path))];
+}
+
+function relativeTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const now = Date.now();
-  const diff = now - d.getTime();
-  const day = 24 * 60 * 60 * 1000;
-  if (diff >= 0 && diff < day) {
-    const mins = Math.floor(diff / 60000);
-    if (mins < 1) return "刚刚";
-    if (mins < 60) return `${mins} 分钟前`;
-    return `${Math.floor(mins / 60)} 小时前`;
-  }
-  return d.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
+  const diff = Date.now() - d.getTime();
+  if (diff < 0) return "刚刚";
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "刚刚";
+  if (mins < 60) return `${mins} 分钟前`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} 天前`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} 个月前`;
+  return `${Math.floor(days / 365)} 年前`;
 }
 
 function refBadgeClass(ref: string): string {
   if (ref === "HEAD" || ref.startsWith("HEAD -> ")) return "bg-accent/20 text-accent-2";
-  if (ref.startsWith("tag: ")) return "bg-panel text-muted";
+  if (ref.startsWith("tag: ")) return "bg-panel-2 text-muted";
   if (ref.includes("/")) return "bg-sky-500/20 text-sky-400";
   return "bg-emerald-500/15 text-emerald-400";
 }
 
 function refLabel(ref: string): string {
   if (ref.startsWith("HEAD -> ")) return ref.slice(8);
-  if (ref.startsWith("tag: ")) return `🏷 ${ref.slice(5)}`;
+  if (ref.startsWith("tag: ")) return `标签 ${ref.slice(5)}`;
   return ref;
-}
-
-function GraphCell({ row, maxLanes }: { row: GraphRow; maxLanes: number }) {
-  const width = maxLanes * 12 + 14;
-  const height = 36;
-  const cy = height / 2;
-  const x = (lane: number) => 7 + lane * 12;
-  const lines: { key: string; d: string; color: string; width: number }[] = [];
-  row.before.forEach((hash, col) => {
-    if (col === row.lane || !hash) return;
-    lines.push({
-      key: `through-${col}`,
-      d: `M ${x(col)} 0 L ${x(col)} ${height}`,
-      color: graphColor(col),
-      width: 1.4,
-    });
-  });
-  if (row.continued) {
-    lines.push({
-      key: "above",
-      d: `M ${x(row.lane)} 0 L ${x(row.lane)} ${cy}`,
-      color: graphColor(row.lane),
-      width: 1.6,
-    });
-  }
-  row.parentLanes.forEach((parentLane, idx) => {
-    const d =
-      parentLane === row.lane
-        ? `M ${x(row.lane)} ${cy} L ${x(row.lane)} ${height}`
-        : `M ${x(row.lane)} ${cy} C ${x(row.lane)} ${cy + 8}, ${x(parentLane)} ${height - 8}, ${x(parentLane)} ${height}`;
-    lines.push({
-      key: `parent-${idx}`,
-      d,
-      color: graphColor(parentLane),
-      width: 1.6,
-    });
-  });
-  return (
-    <svg
-      width={width}
-      height={height}
-      viewBox={`0 0 ${width} ${height}`}
-      className="shrink-0"
-      aria-hidden="true"
-    >
-      {lines.map((l) => (
-        <path key={l.key} d={l.d} fill="none" stroke={l.color} strokeWidth={l.width} strokeLinecap="round" />
-      ))}
-      <circle
-        cx={x(row.lane)}
-        cy={cy}
-        r={3.4}
-        fill={graphColor(row.lane)}
-        style={{ stroke: "var(--color-panel)" }}
-        strokeWidth={1.4}
-      />
-    </svg>
-  );
 }
 
 function SmallChevron({ open }: { open: boolean }) {
@@ -156,179 +132,262 @@ function SmallChevron({ open }: { open: boolean }) {
   );
 }
 
-function IconSearch() {
-  return <UiIcon icon={Search01Icon} size={16} strokeWidth={1.6} />;
+function StatusIcon({ status }: { status: string }) {
+  const code = status === "?" ? "U" : status === "!" ? "!" : status.toUpperCase();
+  let icon: IconSvgElement = FileEditIcon;
+  let color = "text-[#e8a33d]";
+  let label = "已修改";
+  if (code === "A") {
+    icon = FileAddIcon;
+    color = "text-emerald-400";
+    label = "新增";
+  } else if (code === "D") {
+    icon = FileRemoveIcon;
+    color = "text-red-400";
+    label = "已删除";
+  } else if (code === "R" || code === "C") {
+    icon = FileSyncIcon;
+    color = "text-sky-400";
+    label = code === "R" ? "已重命名" : "已复制";
+  } else if (code === "T") {
+    icon = FileSyncIcon;
+    color = "text-muted";
+    label = "类型变更";
+  } else if (code === "U") {
+    icon = FileAddIcon;
+    color = "text-emerald-400";
+    label = "未跟踪";
+  } else if (code === "!") {
+    icon = Alert02Icon;
+    color = "text-red-400";
+    label = "合并冲突";
+  }
+  return (
+    <span title={label} aria-hidden className={`flex h-4 w-4 shrink-0 items-center justify-center ${color}`}>
+      <UiIcon icon={icon} size={15} strokeWidth={1.7} />
+    </span>
+  );
 }
 
-function IconEye() {
-  return <UiIcon icon={EyeIcon} size={16} strokeWidth={1.6} />;
+function StageCheckbox({
+  checked,
+  mixed = false,
+  disabled,
+  label,
+  onToggle,
+}: {
+  checked: boolean;
+  mixed?: boolean;
+  disabled?: boolean;
+  label: string;
+  onToggle: () => void;
+}) {
+  const icon = mixed ? MinusSignSquareIcon : checked ? CheckmarkSquare02Icon : SquareIcon;
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={mixed ? "mixed" : checked}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors disabled:opacity-40 ${
+        checked || mixed ? "text-accent-2 hover:bg-accent/10" : "text-muted/70 hover:bg-panel-2 hover:text-ink"
+      }`}
+    >
+      <UiIcon icon={icon} size={15} strokeWidth={1.7} />
+    </button>
+  );
 }
 
-function IconRefresh() {
-  return <UiIcon icon={Refresh01Icon} size={16} strokeWidth={1.6} />;
+function MenuItem({
+  icon,
+  iconClass,
+  label,
+  checked,
+  disabled,
+  onClick,
+}: {
+  icon?: IconSvgElement;
+  iconClass?: string;
+  label: string;
+  checked?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[12px] text-ink hover:bg-panel disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      {icon ? (
+        <UiIcon icon={icon} size={14} strokeWidth={1.7} className={`shrink-0 ${iconClass ?? "text-muted"}`} />
+      ) : (
+        <span className="w-3.5 shrink-0" />
+      )}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {checked && <UiIcon icon={CheckIcon} size={12} strokeWidth={2.2} className="shrink-0 text-accent-2" />}
+    </button>
+  );
 }
 
-function IconFolder() {
-  return <UiIcon icon={Folder01Icon} size={16} strokeWidth={1.6} />;
-}
-
-function IconBranch({ className = "h-3.5 w-3.5" }: { className?: string }) {
-  return <UiIcon icon={GitBranchIcon} size={14} strokeWidth={1.7} className={className} />;
-}
-
-/** Cloud + down arrow: download remote refs without merging (fetch). */
-function IconFetch() {
-  return <UiIcon icon={CloudDownloadIcon} size={16} strokeWidth={1.6} />;
-}
-
-/** Down arrow into a tray: download and integrate into the worktree (pull). */
-function IconPull() {
-  return <UiIcon icon={InboxDownloadIcon} size={16} strokeWidth={1.6} />;
-}
-
-/** Up arrow out of a tray: upload local commits (push). */
-function IconPush() {
-  return <UiIcon icon={InboxUploadIcon} size={16} strokeWidth={1.6} />;
-}
-
-function IconCheck() {
-  return <UiIcon icon={CheckIcon} size={14} strokeWidth={2.1} />;
-}
-
-function IconSparkle() {
-  return <UiIcon icon={SparklesIcon} size={14} strokeWidth={1.5} />;
-}
-
-function IconStageAll() {
-  return <UiIcon icon={ArrowDownToLineIcon} size={14} strokeWidth={1.7} />;
-}
-
-function IconHistory() {
-  return <UiIcon icon={HistoryIcon} size={14} strokeWidth={1.6} />;
-}
-
-interface ChangeGroup {
-  key: "staged" | "conflicted" | "unstaged" | "untracked";
+function RowAction({
+  label,
+  title,
+  danger,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
   title: string;
-  items: GitChange[];
+  danger?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={title}
+      disabled={disabled}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className={`flex h-5 w-5 items-center justify-center rounded ${
+        danger ? "text-muted hover:bg-panel hover:text-red-400" : "text-muted hover:bg-panel hover:text-ink"
+      } disabled:opacity-40`}
+    >
+      {children}
+    </button>
+  );
 }
 
-function GitChangeRow({
-  repo,
-  item,
-  groupKey,
+function ChangeRow({
+  row,
+  stat,
+  selected,
   busy,
   onOpen,
+  onToggleStage,
   onDiscard,
+  onIgnore,
+  onOpenConflict,
 }: {
-  repo: string;
-  item: GitChange;
-  groupKey: ChangeGroup["key"];
+  row: ChangeRowData;
+  stat: FileStat | undefined;
+  selected: boolean;
   busy: string | null;
   onOpen: () => void;
-  onDiscard: (path: string) => void;
+  onToggleStage: () => void;
+  onDiscard: () => void;
+  onIgnore: () => void;
+  onOpenConflict: () => void;
 }) {
-  const stage = useGit((s) => s.stage);
-  const unstage = useGit((s) => s.unstage);
-  const ignorePath = useGit((s) => s.ignorePath);
-  const display = displayStatus(item.status);
-  const canDiscard = groupKey === "unstaged" || groupKey === "untracked";
-  const name = item.path.split("/").pop() ?? item.path;
-  const dir = item.path.includes("/") ? item.path.slice(0, item.path.lastIndexOf("/")) : "";
+  const name = baseName(row.path);
+  const dir = dirName(row.path);
+  const checked = row.staged && !row.conflicted;
+  const stageLabel = row.conflicted
+    ? `标记已解决 ${row.path}`
+    : checked
+      ? `取消暂存 ${row.path}`
+      : `暂存 ${row.path}`;
 
   return (
-    <div className="group flex items-center gap-1 rounded pr-1 hover:bg-panel">
+    <div
+      data-testid="git-change-row"
+      data-path={row.path}
+      data-group={row.group}
+      data-selected={selected ? "true" : "false"}
+      className={`group relative flex h-7 items-center gap-1 rounded-[3px] pr-1 ${
+        selected ? "bg-accent/10" : "hover:bg-panel-2/70"
+      }`}
+    >
       <button
         type="button"
+        title={row.path}
         onClick={onOpen}
-        title={item.path}
-        className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-2 text-left text-[12px]"
+        className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 text-left text-[12px] outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
       >
-        <span
-          className={`w-4 shrink-0 text-center font-mono text-[11px] font-semibold ${
-            STATUS_COLOR[display] ?? "text-muted"
-          }`}
-        >
-          {display}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-ink">
-          {name}
-          {dir && <span className="ml-1.5 text-[10px] text-muted">{dir}</span>}
-        </span>
+        <StatusIcon status={row.status} />
+        <span className="max-w-[60%] shrink-0 truncate text-ink">{name}</span>
+        <span className="min-w-0 flex-1 truncate text-[11px] text-muted/80">{dir}</span>
+        {stat && (
+          <span className="flex shrink-0 items-center gap-1 font-mono text-[10.5px] tabular-nums" data-testid="git-row-stats">
+            <span className="text-emerald-400">+{stat.additions}</span>
+            <span className="text-red-400">-{stat.deletions}</span>
+          </span>
+        )}
       </button>
-      <div className="flex shrink-0 items-center gap-0.5 opacity-60 group-hover:opacity-100">
-        {groupKey === "staged" && (
-          <button
-            type="button"
-            aria-label={`取消暂存 ${item.path}`}
-            title="取消暂存"
-            disabled={!!busy}
-            onClick={() => void unstage(repo, [item.path])}
-            className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
-          >
-            <UiIcon icon={MinusSignIcon} size={14} strokeWidth={1.8} />
-          </button>
-        )}
-        {(groupKey === "unstaged" || groupKey === "untracked" || groupKey === "conflicted") && (
-          <button
-            type="button"
-            aria-label={`暂存 ${item.path}`}
-            title="暂存"
-            disabled={!!busy}
-            onClick={() => void stage(repo, [item.path])}
-            className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
-          >
-            <UiIcon icon={ArrowDownToLineIcon} size={14} strokeWidth={1.7} />
-          </button>
-        )}
-        {groupKey === "conflicted" && (
+      <div className="absolute right-7 top-1/2 z-10 hidden -translate-y-1/2 items-center gap-0.5 rounded bg-panel-2 px-0.5 shadow-sm group-hover:flex">
+        {row.conflicted && (
           <>
-            <button
-              type="button"
-              aria-label={`编辑冲突文件 ${item.path}`}
+            <RowAction
+              label={`编辑冲突文件 ${row.path}`}
               title="在编辑器中打开冲突文件"
-              onClick={() => void useWorkspace.getState().openFile(item.absPath)}
-              className="flex h-5 w-5 items-center justify-center rounded text-red-400 hover:bg-panel-2 disabled:opacity-40"
+              onClick={onOpenConflict}
             >
-              <UiIcon icon={PencilEdit02Icon} size={14} strokeWidth={1.6} />
-            </button>
-            <button
-              type="button"
-              aria-label={`标记已解决 ${item.path}`}
+              <UiIcon icon={PencilEdit02Icon} size={13} strokeWidth={1.6} />
+            </RowAction>
+            <RowAction
+              label={`标记已解决 ${row.path}`}
               title="标记为已解决（暂存）"
               disabled={!!busy}
-              onClick={() => void stage(repo, [item.path])}
-              className="flex h-5 w-5 items-center justify-center rounded text-emerald-400 hover:bg-panel-2 disabled:opacity-40"
+              onClick={onToggleStage}
             >
-              <UiIcon icon={CheckIcon} size={14} strokeWidth={2} />
-            </button>
+              <UiIcon icon={CheckIcon} size={13} strokeWidth={2} className="text-emerald-400" />
+            </RowAction>
           </>
         )}
-        {canDiscard && (
-          <button
-            type="button"
-            aria-label={`丢弃 ${item.path}`}
+        {row.group === "tracked" && !row.conflicted && (row.unstaged || row.staged) && (
+          <RowAction
+            label={`丢弃 ${row.path}`}
             title="丢弃更改"
+            danger
             disabled={!!busy}
-            onClick={() => onDiscard(item.path)}
-            className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-red-400 disabled:opacity-40"
+            onClick={onDiscard}
           >
-            <UiIcon icon={Undo02Icon} size={14} strokeWidth={1.7} />
-          </button>
+            <UiIcon icon={Undo02Icon} size={13} strokeWidth={1.7} />
+          </RowAction>
         )}
-        {(groupKey === "untracked" || groupKey === "unstaged") && (
-          <button
-            type="button"
-            aria-label={`忽略 ${item.path}`}
+        {row.group === "untracked" && (
+          <RowAction
+            label={`丢弃 ${row.path}`}
+            title="丢弃更改"
+            danger
+            disabled={!!busy}
+            onClick={onDiscard}
+          >
+            <UiIcon icon={Undo02Icon} size={13} strokeWidth={1.7} />
+          </RowAction>
+        )}
+        {(row.group === "untracked" || (row.group === "tracked" && row.unstaged && !row.conflicted)) && (
+          <RowAction
+            label={`忽略 ${row.path}`}
             title="加入 .gitignore"
             disabled={!!busy}
-            onClick={() => void ignorePath(repo, item.path)}
-            className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
+            onClick={onIgnore}
           >
-            <UiIcon icon={CancelCircleIcon} size={14} strokeWidth={1.6} />
-          </button>
+            <UiIcon icon={CancelCircleIcon} size={13} strokeWidth={1.6} />
+          </RowAction>
         )}
       </div>
+      <StageCheckbox
+        checked={checked}
+        disabled={!!busy}
+        label={stageLabel}
+        onToggle={onToggleStage}
+      />
     </div>
   );
 }
@@ -341,24 +400,28 @@ export function GitSidebar() {
   const busy = useGit((s) => s.busy);
   const notice = useGit((s) => s.notice);
   const logs = useGit((s) => s.logs);
+  const commitDetail = useGit((s) => s.commitDetail);
   const discover = useGit((s) => s.discover);
   const refresh = useGit((s) => s.refresh);
-  const setActiveRepo = useGit((s) => s.setActiveRepo);
   const setSidebarMode = useGit((s) => s.setSidebarMode);
   const setGitView = useGit((s) => s.setGitView);
   const openBranchPanel = useGit((s) => s.openBranchPanel);
   const openDiff = useGit((s) => s.openDiff);
   const openReview = useGit((s) => s.openReview);
   const openCommitDetail = useGit((s) => s.openCommitDetail);
+  const closeCommitDetail = useGit((s) => s.closeCommitDetail);
   const stage = useGit((s) => s.stage);
   const unstage = useGit((s) => s.unstage);
   const discard = useGit((s) => s.discard);
+  const ignorePath = useGit((s) => s.ignorePath);
   const commit = useGit((s) => s.commit);
+  const commitTracked = useGit((s) => s.commitTracked);
   const fetchRepo = useGit((s) => s.fetch);
   const pullRepo = useGit((s) => s.pull);
   const pushRepo = useGit((s) => s.push);
   const abortOperation = useGit((s) => s.abortOperation);
   const refreshLog = useGit((s) => s.refreshLog);
+  const clearNotice = useGit((s) => s.clearNotice);
 
   const roots = useWorkspace((s) => s.roots);
   const activeRootPath = useWorkspace((s) => s.activeRootPath);
@@ -366,25 +429,28 @@ export function GitSidebar() {
 
   const [message, setMessage] = useState("");
   const [amend, setAmend] = useState(false);
+  const [scope, setScope] = useState<ChangeScope>("all");
+  const [commitMode, setCommitMode] = useState<CommitMode>("tracked");
+  const [menu, setMenu] = useState<MenuKind>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [pendingDiscard, setPendingDiscard] = useState<{ repo: string; paths: string[] } | null>(null);
   const [pendingAbort, setPendingAbort] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [changesOpen, setChangesOpen] = useState(true);
-  const [timelineOpen, setTimelineOpen] = useState(true);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [stats, setStats] = useState<{ repo: string; map: StatMap; limited: boolean }>({
+    repo: "",
+    map: {},
+    limited: false,
+  });
 
+  // The Git panel strictly follows the active project tab; no independent repo picker.
   const repo = useMemo(() => {
-    if (activeRepo && repos[activeRepo]) return activeRepo;
-    const projectRepo = activeRoot
-      ? (rootRepos[activeRoot.path] ?? repoForPath(repos, activeRoot.path))
-      : null;
-    if (projectRepo) return projectRepo;
     if (activeRoot) {
-      // The active project is not a Git repository; don't borrow another project's repo.
-      return null;
+      return rootRepos[activeRoot.path] ?? repoForPath(repos, activeRoot.path);
     }
+    if (activeRepo && repos[activeRepo]) return activeRepo;
     return Object.keys(repos)[0] ?? null;
-  }, [repos, rootRepos, activeRepo, activeRoot]);
+  }, [rootRepos, repos, activeRepo, activeRoot]);
 
   useEffect(() => {
     if (roots.length > 0 && Object.keys(repos).length === 0) {
@@ -392,41 +458,184 @@ export function GitSidebar() {
     }
   }, [roots, repos, discover]);
 
+  // Refresh both working-tree status and history whenever the active project's repo changes.
   useEffect(() => {
-    if (repo && useGit.getState().logs[repo] === undefined) {
-      void refreshLog(repo);
-    }
-  }, [repo, refreshLog]);
+    if (!repo) return;
+    void refresh(repo);
+    void refreshLog(repo);
+  }, [repo, refresh, refreshLog]);
 
   useEffect(() => {
     setMessage("");
     setAmend(false);
     setLocalError(null);
     setPendingAbort(null);
-  }, [repo]);
+    setScope("all");
+    setCommitMode("tracked");
+    setSelectedPath(null);
+    setCollapsedGroups({});
+    setMenu(null);
+    closeCommitDetail();
+    clearNotice();
+  }, [repo, closeCommitDetail, clearNotice]);
 
   useEffect(() => {
-    if (gitView === "history") {
-      setTimelineOpen(true);
-      setChangesOpen(false);
-    } else {
-      setChangesOpen(true);
-    }
+    setMenu(null);
   }, [gitView]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest("[data-git-menu]")) setMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setMenu(null);
+      }
+    };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [menu]);
 
   const status: GitRepoStatus | null = repo ? (repos[repo] ?? null) : null;
   const commits = repo ? (logs[repo] ?? null) : null;
-  const graph = useMemo(() => computeGraph(commits ?? []), [commits]);
 
-  const groups: ChangeGroup[] = status
-    ? [
-        { key: "staged", title: "暂存的更改", items: status.staged },
-        { key: "conflicted", title: "合并冲突", items: status.conflicted },
-        { key: "unstaged", title: "更改", items: status.unstaged },
-        { key: "untracked", title: "未跟踪", items: status.untracked },
-      ]
-    : [];
-  const nonEmpty = groups.filter((g) => g.items.length > 0);
+  // Per-file line stats are fetched separately from the fast libgit2 status call.
+  useEffect(() => {
+    if (!repo || !status) {
+      setStats((prev) =>
+        prev.repo === "" && !prev.limited && Object.keys(prev.map).length === 0
+          ? prev
+          : { repo: "", map: {}, limited: false },
+      );
+      return;
+    }
+    const changedCount = new Set([
+      ...status.staged.map((c) => c.path),
+      ...status.unstaged.map((c) => c.path),
+      ...status.untracked.map((c) => c.path),
+      ...status.conflicted.map((c) => c.path),
+    ]).size;
+    if (changedCount > STATS_FILE_LIMIT) {
+      setStats((prev) =>
+        prev.repo === repo && prev.limited && Object.keys(prev.map).length === 0
+          ? prev
+          : { repo, map: {}, limited: true },
+      );
+      return;
+    }
+    let cancelled = false;
+    void gitChangeStats(repo, status.untracked.map((c) => c.path))
+      .then((list) => {
+        if (cancelled) return;
+        const map: StatMap = {};
+        for (const entry of list) {
+          map[entry.path] = { additions: entry.additions, deletions: entry.deletions };
+        }
+        setStats({ repo, map, limited: false });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setStats((prev) => (prev.repo === repo ? prev : { repo, map: {}, limited: false }));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repo, status]);
+  const statsMap = stats.repo === repo ? stats.map : EMPTY_STATS;
+  const statsLimited = stats.repo === repo && stats.limited;
+
+  const trackedRows = useMemo<TrackedRow[]>(() => {
+    if (!status) return [];
+    const map = new Map<string, TrackedRow>();
+    for (const c of status.conflicted) {
+      map.set(c.path, {
+        group: "tracked",
+        path: c.path,
+        absPath: c.absPath,
+        status: "!",
+        staged: false,
+        unstaged: true,
+        conflicted: true,
+      });
+    }
+    for (const c of status.staged) {
+      const existing = map.get(c.path);
+      if (existing) {
+        existing.staged = true;
+      } else {
+        map.set(c.path, {
+          group: "tracked",
+          path: c.path,
+          absPath: c.absPath,
+          status: c.status,
+          staged: true,
+          unstaged: false,
+          conflicted: false,
+        });
+      }
+    }
+    for (const c of status.unstaged) {
+      const existing = map.get(c.path);
+      if (existing) {
+        existing.unstaged = true;
+        if (!existing.conflicted) existing.status = c.status;
+      } else {
+        map.set(c.path, {
+          group: "tracked",
+          path: c.path,
+          absPath: c.absPath,
+          status: c.status,
+          staged: false,
+          unstaged: true,
+          conflicted: false,
+        });
+      }
+    }
+    return [...map.values()].sort((a, b) => a.path.localeCompare(b.path));
+  }, [status]);
+
+  const visibleTracked = useMemo(() => {
+    if (scope === "staged") return trackedRows.filter((r) => r.staged);
+    if (scope === "unstaged") return trackedRows.filter((r) => r.unstaged || r.conflicted);
+    return trackedRows;
+  }, [trackedRows, scope]);
+
+  const visibleUntracked = useMemo<UntrackedRow[]>(() => {
+    if (!status || scope === "staged") return [];
+    return [...status.untracked]
+      .sort((a, b) => a.path.localeCompare(b.path))
+      .map((c) => ({
+        group: "untracked" as const,
+        path: c.path,
+        absPath: c.absPath,
+        status: c.status,
+        staged: false,
+        unstaged: true,
+        conflicted: false,
+      }));
+  }, [status, scope]);
+
+  const totals = useMemo(() => {
+    let additions = 0;
+    let deletions = 0;
+    for (const row of [...visibleTracked, ...visibleUntracked]) {
+      const stat = statsMap[row.path];
+      if (stat) {
+        additions += stat.additions;
+        deletions += stat.deletions;
+      }
+    }
+    return { additions, deletions };
+  }, [visibleTracked, visibleUntracked, statsMap]);
+
   const totalChanges = status
     ? new Set([
         ...status.staged.map((c) => c.path),
@@ -436,45 +645,98 @@ export function GitSidebar() {
       ]).size
     : 0;
   const stagedCount = status?.staged.length ?? 0;
-  const stageAllPaths = status
-    ? [
-        ...new Set([
-          ...status.conflicted.map((c) => c.path),
-          ...status.unstaged.map((c) => c.path),
-          ...status.untracked.map((c) => c.path),
-        ]),
-      ]
+  const allUnstagedPaths = status
+    ? uniquePaths([
+        ...status.conflicted,
+        ...status.unstaged,
+        ...status.untracked,
+      ])
     : [];
+  const visibleRows = [...visibleTracked, ...visibleUntracked];
+  const hasVisibleChanges = visibleRows.length > 0;
+  const hasTrackedChanges = trackedRows.length > 0;
+  const hasAnyChanges = totalChanges > 0;
 
-  const openChange = (item: GitChange, groupKey: ChangeGroup["key"]) => {
-    if (!repo) return;
-    const mode =
-      groupKey === "staged"
-        ? "staged"
-        : groupKey === "untracked"
-          ? "untracked"
-          : groupKey === "conflicted"
-            ? "conflict"
-            : "unstaged";
-    openDiff({ repo, path: item.path, absPath: item.absPath, mode });
+  const mainStageIsUnstage = scope === "staged";
+  const mainStagePaths = mainStageIsUnstage ? (status ? status.staged.map((c) => c.path) : []) : allUnstagedPaths;
+  const mainStageDisabled = !!busy || mainStagePaths.length === 0;
+
+  const runMainStage = () => {
+    if (!repo || mainStagePaths.length === 0) return;
+    if (mainStageIsUnstage) void unstage(repo, mainStagePaths);
+    else void stage(repo, mainStagePaths);
   };
 
-  const submitCommit = async () => {
+  const stageAll = () => {
+    if (!repo || allUnstagedPaths.length === 0) return;
+    void stage(repo, allUnstagedPaths);
+  };
+
+  const unstageAll = () => {
+    if (!repo || !status || status.staged.length === 0) return;
+    void unstage(repo, status.staged.map((c) => c.path));
+  };
+
+  const openChange = (row: ChangeRowData) => {
+    if (!repo) return;
+    const mode: GitDiffMode =
+      row.group === "untracked"
+        ? "untracked"
+        : row.conflicted
+          ? "conflict"
+          : row.unstaged
+            ? "unstaged"
+            : "staged";
+    setSelectedPath(row.path);
+    if (gitView !== "changes") setGitView("changes");
+    openDiff({ repo, path: row.path, absPath: row.absPath, mode });
+  };
+
+  const toggleRowStage = (row: ChangeRowData) => {
+    if (!repo) return;
+    if (row.staged && !row.conflicted) void unstage(repo, [row.path]);
+    else void stage(repo, [row.path]);
+  };
+
+  const toggleGroupStage = (group: ChangeGroupKey) => {
+    if (!repo) return;
+    if (group === "tracked") {
+      const allChecked = visibleTracked.length > 0 && visibleTracked.every((r) => r.staged && !r.conflicted);
+      if (allChecked) {
+        void unstage(repo, visibleTracked.filter((r) => r.staged).map((r) => r.path));
+      } else {
+        void stage(
+          repo,
+          visibleTracked.filter((r) => !r.staged || r.conflicted).map((r) => r.path),
+        );
+      }
+    } else {
+      if (visibleUntracked.length === 0) return;
+      void stage(repo, visibleUntracked.map((r) => r.path));
+    }
+  };
+
+  const submitCommit = async (mode: CommitMode) => {
     if (!repo) return;
     const text = message.trim();
     if (!text && !amend) {
       setLocalError("提交信息不能为空");
       return;
     }
-    if (!amend && stagedCount === 0) {
-      setLocalError("暂存区没有可提交的更改，请先暂存文件");
+    if (!amend && mode === "staged" && stagedCount === 0) {
+      setLocalError("暂存区没有可提交的更改，请先勾选要提交的文件");
+      return;
+    }
+    if (!amend && mode === "tracked" && !hasTrackedChanges) {
+      setLocalError("没有可提交的已跟踪更改");
       return;
     }
     setLocalError(null);
-    const ok = await commit(repo, text, amend);
+    const ok = mode === "tracked" ? await commitTracked(repo, text, amend) : await commit(repo, text, amend);
     if (ok) {
       setMessage("");
       setAmend(false);
+      setSelectedPath(null);
     }
   };
 
@@ -492,39 +754,80 @@ export function GitSidebar() {
     await abortOperation(targetRepo);
   };
 
-  const toggleChanges = () => {
-    if (changesOpen) {
-      setChangesOpen(false);
-    } else {
-      setChangesOpen(true);
-      if (gitView !== "changes") setGitView("changes");
-    }
-  };
-
-  const showChanges = () => {
-    setChangesOpen(true);
-    if (gitView !== "changes") setGitView("changes");
-  };
-
-  const showHistory = () => {
-    setTimelineOpen(true);
-    if (repo) void refreshLog(repo);
-  };
-
   const toggleGroup = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const showHistory = () => {
+    setGitView("history");
+    if (repo) void refreshLog(repo);
+  };
+
+  const openScopeReview = () => {
+    if (!repo) return;
+    openReview(repo, scope);
+  };
+
+  const commitLabel = amend ? "修正提交" : commitMode === "tracked" ? "提交已跟踪" : "提交已暂存";
+  const commitDisabled =
+    !!busy ||
+    (!amend &&
+      (!message.trim() ||
+        (commitMode === "tracked" ? trackedRows.length === 0 : stagedCount === 0)));
+
   const opLabel = status?.operation ? (OP_LABEL[status.operation] ?? "操作") : "合并";
   const firstConflict = status?.conflicted[0] ?? null;
+  const activeCommitDetail =
+    repo && commitDetail && commitDetail.repo === repo ? commitDetail : null;
+  const trackedCollapsed = !!collapsedGroups.tracked;
+  const untrackedCollapsed = !!collapsedGroups.untracked;
+  const trackedAllChecked =
+    visibleTracked.length > 0 && visibleTracked.every((r) => r.staged && !r.conflicted);
+  const trackedAnyChecked = visibleTracked.some((r) => r.staged && !r.conflicted);
+  const trackedMixed = trackedAnyChecked && !trackedAllChecked;
 
   return (
-    <aside className="relative flex h-full w-full min-w-0 flex-1 flex-col bg-panel" data-testid="git-sidebar">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-line px-3">
-        <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">
-          源代码管理
-        </span>
-        <div className="flex items-center gap-0.5">
+    <aside
+      aria-label="源代码管理"
+      className="relative flex h-full w-full min-w-0 flex-1 flex-col bg-panel"
+      data-testid="git-sidebar"
+    >
+      <span className="sr-only">源代码管理</span>
+      <div
+        role="tablist"
+        aria-label="Git 面板视图"
+        className="flex h-9 shrink-0 items-stretch border-b border-line"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-label="修改"
+          aria-selected={gitView === "changes"}
+          onClick={() => setGitView("changes")}
+          className={`relative flex min-w-0 flex-1 items-center justify-center gap-1 px-2 text-[12px] transition-colors ${
+            gitView === "changes"
+              ? "bg-panel-2/50 font-medium text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
+              : "text-muted hover:bg-panel-2/30 hover:text-ink"
+          }`}
+        >
+          <span>修改</span>
+          {status && <span className="text-[10px] font-normal text-muted">({totalChanges})</span>}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-label="历史"
+          aria-selected={gitView === "history"}
+          onClick={showHistory}
+          className={`relative flex min-w-0 flex-1 items-center justify-center px-2 text-[12px] transition-colors ${
+            gitView === "history"
+              ? "bg-panel-2/50 font-medium text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
+              : "text-muted hover:bg-panel-2/30 hover:text-ink"
+          }`}
+        >
+          历史
+        </button>
+        <div className="flex shrink-0 items-center gap-0.5 pr-1.5">
           <button
             type="button"
             aria-label="切换到搜索"
@@ -535,19 +838,17 @@ export function GitSidebar() {
             }}
             className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
           >
-            <IconSearch />
+            <UiIcon icon={Search01Icon} size={14} strokeWidth={1.7} />
           </button>
           <button
             type="button"
             aria-label="审阅模式"
             title="审阅模式（逐块暂存 / 丢弃）"
-            disabled={!repo || totalChanges === 0 || !!busy}
-            onClick={() => {
-              if (repo) openReview(repo);
-            }}
+            disabled={!repo || !hasAnyChanges || !!busy}
+            onClick={openScopeReview}
             className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
           >
-            <IconEye />
+            <UiIcon icon={EyeIcon} size={14} strokeWidth={1.7} />
           </button>
           <button
             type="button"
@@ -556,23 +857,14 @@ export function GitSidebar() {
             onClick={() => {
               if (repo) {
                 void refresh(repo);
-                if (timelineOpen) void refreshLog(repo);
+                void refreshLog(repo);
               } else if (roots.length > 0) {
                 void discover(roots.map((r) => r.path));
               }
             }}
             className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
           >
-            <IconRefresh />
-          </button>
-          <button
-            type="button"
-            aria-label="切换到资源管理器"
-            title="资源管理器"
-            onClick={() => setSidebarMode("explorer")}
-            className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
-          >
-            <IconFolder />
+            <UiIcon icon={Refresh01Icon} size={14} strokeWidth={1.7} />
           </button>
         </div>
       </div>
@@ -605,389 +897,557 @@ export function GitSidebar() {
             </button>
           )}
         </div>
-      ) : (
-        <>
-          {Object.keys(repos).length > 1 && (
-            <div className="shrink-0 border-b border-line px-2 py-1.5">
-              <select
-                aria-label="选择仓库"
-                value={repo}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  const entry = Object.entries(rootRepos).find(([, target]) => target === value);
-                  if (entry) useWorkspace.getState().setActiveProject(entry[0]);
-                  setActiveRepo(value);
-                  void refresh(value);
-                }}
-                className="h-7 w-full rounded border border-line bg-bg px-1.5 text-xs text-ink outline-none focus:border-accent/70"
+      ) : gitView === "changes" ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex shrink-0 items-center gap-1.5 px-2 pt-2 pb-1">
+            <div className="relative" data-git-menu>
+              <button
+                type="button"
+                aria-label="更改范围"
+                aria-haspopup="menu"
+                aria-expanded={menu === "scope"}
+                title="选择要查看的未提交变更范围"
+                onClick={() => setMenu(menu === "scope" ? null : "scope")}
+                className="flex h-6 items-center gap-0.5 rounded px-1 text-[12px] text-ink hover:bg-panel-2"
               >
-                {Object.keys(repos).map((r) => (
-                  <option key={r} value={r}>
-                    {shortRepoName(r)}
-                  </option>
-                ))}
-              </select>
+                <span>{SCOPE_LABEL[scope]}</span>
+                <UiIcon icon={ChevronDownIcon} size={12} strokeWidth={1.8} className="text-muted" />
+              </button>
+              {menu === "scope" && (
+                <div
+                  role="menu"
+                  aria-label="更改范围"
+                  className="absolute left-0 top-full z-30 mt-1 w-32 rounded-md border border-line bg-panel-2 p-1 shadow-xl"
+                >
+                  {(Object.keys(SCOPE_LABEL) as ChangeScope[]).map((key) => (
+                    <MenuItem
+                      key={key}
+                      label={SCOPE_LABEL[key]}
+                      checked={scope === key}
+                      onClick={() => {
+                        setScope(key);
+                        setSelectedPath(null);
+                        setMenu(null);
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
-          )}
-
-          <div className="shrink-0 space-y-1.5 border-b border-line px-2 py-2">
+            <span className="min-w-0 flex-1" />
             <button
               type="button"
-              aria-label="切换分支"
-              title="切换 / 新建 / 管理分支"
-              onClick={() => openBranchPanel(repo)}
-              className="flex h-8 w-full min-w-0 items-center gap-2 rounded-md border border-line bg-bg px-2 text-left text-xs hover:border-accent/60"
+              aria-label="查看差异"
+              title="在审阅视图中查看当前范围的差异"
+              disabled={!hasVisibleChanges || !!busy}
+              onClick={openScopeReview}
+              className="flex h-6 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
             >
-              <IconBranch className="h-3.5 w-3.5 shrink-0 text-accent" />
-              <span className="min-w-0 flex-1 truncate text-ink">
-                {status.detached ? `分离 HEAD @ ${status.branch}` : status.branch}
-              </span>
-              {status.upstream && (
-                <span className="shrink-0 rounded bg-panel-2 px-1 font-mono text-[10px] text-muted">
-                  {status.behind > 0 ? `↓${status.behind}` : ""}
-                  {status.ahead > 0 ? `↑${status.ahead}` : ""}
-                  {status.behind === 0 && status.ahead === 0 ? "✓" : ""}
-                </span>
-              )}
+              <UiIcon icon={GitCompareIcon} size={13} strokeWidth={1.7} />
+              <span>查看差异</span>
             </button>
-            <div className="flex items-center gap-2">
-              <p className="min-w-0 flex-1 truncate px-0.5 text-[10px] text-muted" title={status.upstream ?? undefined}>
-                {status.upstream ? `上游：${status.upstream}` : "未设置上游分支"}
-                {busy ? ` · ${busy}…` : ""}
+            <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums" data-testid="git-total-stats">
+              {statsLimited ? (
+                <span className="text-muted" title="更改文件较多，已省略行数统计">
+                  —
+                </span>
+              ) : (
+                <>
+                  <span className="text-emerald-400" data-testid="git-total-add">
+                    +{totals.additions}
+                  </span>
+                  <span className="text-red-400" data-testid="git-total-del">
+                    -{totals.deletions}
+                  </span>
+                </>
+              )}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 px-2 pb-1.5">
+            <div
+              className="relative flex items-center rounded-md border border-line/80 bg-bg/60"
+              data-git-menu
+            >
+              <button
+                type="button"
+                aria-label={mainStageIsUnstage ? "全部取消暂存" : "全部暂存"}
+                title={mainStageIsUnstage ? "取消暂存全部文件" : "暂存全部未暂存的更改"}
+                disabled={mainStageDisabled}
+                onClick={runMainStage}
+                className="flex h-6 items-center gap-1.5 rounded-l-md px-2 text-[11px] text-ink hover:bg-panel-2 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <UiIcon
+                  icon={mainStageIsUnstage ? MinusSignSquareIcon : ArrowDownToLineIcon}
+                  size={13}
+                  strokeWidth={1.7}
+                  className="text-muted"
+                />
+                <span>{mainStageIsUnstage ? "全部取消暂存" : "全部暂存"}</span>
+              </button>
+              <button
+                type="button"
+                aria-label="更多暂存操作"
+                title="更多暂存操作"
+                aria-haspopup="menu"
+                aria-expanded={menu === "stage"}
+                onClick={() => setMenu(menu === "stage" ? null : "stage")}
+                className="flex h-6 w-5 items-center justify-center rounded-r-md text-muted hover:bg-panel-2 hover:text-ink"
+              >
+                <UiIcon icon={ChevronDownIcon} size={11} strokeWidth={1.8} />
+              </button>
+              {menu === "stage" && (
+                <div
+                  role="menu"
+                  aria-label="暂存操作"
+                  className="absolute left-0 top-full z-30 mt-1 w-40 rounded-md border border-line bg-panel-2 p-1 shadow-xl"
+                >
+                  <MenuItem
+                    icon={ArrowDownToLineIcon}
+                    label="全部暂存"
+                    disabled={!!busy || allUnstagedPaths.length === 0}
+                    onClick={() => {
+                      setMenu(null);
+                      stageAll();
+                    }}
+                  />
+                  <MenuItem
+                    icon={MinusSignSquareIcon}
+                    label="全部取消暂存"
+                    disabled={!!busy || stagedCount === 0}
+                    onClick={() => {
+                      setMenu(null);
+                      unstageAll();
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+            {busy && <span className="min-w-0 truncate text-[10px] text-muted">{busy}…</span>}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto pb-2">
+            {(status.conflicted.length > 0 || status.operation) && (
+              <div
+                data-testid="conflict-guide"
+                className="mx-2 mb-1.5 rounded border border-red-500/40 bg-red-500/10 px-2 py-1.5 text-[11px]"
+              >
+                <div className="flex items-center gap-1 font-medium text-red-300">
+                  <UiIcon icon={Alert02Icon} size={14} strokeWidth={1.7} className="shrink-0" />
+                  {status.conflicted.length > 0
+                    ? `检测到 ${status.conflicted.length} 个冲突文件`
+                    : `正在进行${opLabel}`}
+                </div>
+                <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[10px] leading-relaxed text-muted">
+                  <li>打开冲突文件，编辑并保留需要的内容</li>
+                  <li>删除 &lt;&lt;&lt;&lt;&lt;&lt;&lt; / ======= / &gt;&gt;&gt;&gt;&gt;&gt;&gt; 标记</li>
+                  <li>点击「标记已解决」或勾选该文件</li>
+                </ol>
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {firstConflict && (
+                    <button
+                      type="button"
+                      aria-label="打开冲突文件"
+                      onClick={() => void useWorkspace.getState().openFile(firstConflict.absPath)}
+                      className="rounded border border-red-500/35 px-2 py-0.5 text-[10px] text-red-200 hover:bg-red-500/15"
+                    >
+                      打开冲突文件
+                    </button>
+                  )}
+                  {status.operation && (
+                    <button
+                      type="button"
+                      aria-label={`放弃${opLabel}`}
+                      onClick={() => setPendingAbort(repo)}
+                      className="rounded border border-line px-2 py-0.5 text-[10px] text-muted hover:bg-panel hover:text-ink"
+                    >
+                      放弃{opLabel}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {!hasVisibleChanges ? (
+              <p className="px-3 py-6 text-center text-xs text-muted">
+                {hasAnyChanges ? "当前范围内没有更改。" : "没有更改，工作区干净。"}
               </p>
-              <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-line/70 bg-bg/40 p-0.5">
+            ) : (
+              <div className="px-1.5">
+                {visibleTracked.length > 0 && (
+                  <div>
+                    <div className="flex h-7 items-center gap-1 px-1">
+                      <button
+                        type="button"
+                        aria-label={`${trackedCollapsed ? "展开" : "折叠"}分组 已跟踪`}
+                        title={trackedCollapsed ? "展开分组" : "折叠分组"}
+                        onClick={() => toggleGroup("tracked")}
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-panel-2"
+                      >
+                        <SmallChevron open={!trackedCollapsed} />
+                      </button>
+                      <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-muted">
+                        已跟踪 <span className="font-normal text-muted/80">({visibleTracked.length})</span>
+                      </span>
+                      <StageCheckbox
+                        checked={trackedAllChecked}
+                        mixed={trackedMixed}
+                        disabled={!!busy}
+                        label={trackedAllChecked ? "取消暂存全部 已跟踪" : "暂存全部 已跟踪"}
+                        onToggle={() => toggleGroupStage("tracked")}
+                      />
+                    </div>
+                    {!trackedCollapsed &&
+                      visibleTracked.map((row) => (
+                        <ChangeRow
+                          key={`tracked-${row.path}`}
+                          row={row}
+                          stat={statsMap[row.path]}
+                          selected={selectedPath === row.path}
+                          busy={busy}
+                          onOpen={() => openChange(row)}
+                          onToggleStage={() => toggleRowStage(row)}
+                          onDiscard={() => setPendingDiscard({ repo, paths: [row.path] })}
+                          onIgnore={() => void ignorePath(repo, row.path)}
+                          onOpenConflict={() => void useWorkspace.getState().openFile(row.absPath)}
+                        />
+                      ))}
+                  </div>
+                )}
+
+                {visibleUntracked.length > 0 && (
+                  <div className="mt-1">
+                    <div className="flex h-7 items-center gap-1 px-1">
+                      <button
+                        type="button"
+                        aria-label={`${untrackedCollapsed ? "展开" : "折叠"}分组 未跟踪`}
+                        title={untrackedCollapsed ? "展开分组" : "折叠分组"}
+                        onClick={() => toggleGroup("untracked")}
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-panel-2"
+                      >
+                        <SmallChevron open={!untrackedCollapsed} />
+                      </button>
+                      <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-muted">
+                        未跟踪 <span className="font-normal text-muted/80">({visibleUntracked.length})</span>
+                      </span>
+                      <StageCheckbox
+                        checked={false}
+                        disabled={!!busy}
+                        label="暂存全部 未跟踪"
+                        onToggle={() => toggleGroupStage("untracked")}
+                      />
+                    </div>
+                    {!untrackedCollapsed &&
+                      visibleUntracked.map((row) => (
+                        <ChangeRow
+                          key={`untracked-${row.path}`}
+                          row={row}
+                          stat={statsMap[row.path]}
+                          selected={selectedPath === row.path}
+                          busy={busy}
+                          onOpen={() => openChange(row)}
+                          onToggleStage={() => toggleRowStage(row)}
+                          onDiscard={() => setPendingDiscard({ repo, paths: [row.path] })}
+                          onIgnore={() => void ignorePath(repo, row.path)}
+                          onOpenConflict={() => void useWorkspace.getState().openFile(row.absPath)}
+                        />
+                      ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="shrink-0 border-t border-line bg-panel">
+            <div className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
+              <button
+                type="button"
+                aria-label="切换分支"
+                title="切换 / 新建 / 管理分支"
+                onClick={() => openBranchPanel(repo)}
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left hover:bg-panel-2"
+              >
+                <UiIcon
+                  icon={GitBranchIcon}
+                  size={14}
+                  strokeWidth={1.7}
+                  className="shrink-0 text-accent"
+                />
+                <span className="min-w-0 truncate text-[12px] text-ink">
+                  {status.detached ? `分离 HEAD @ ${status.branch}` : status.branch}
+                </span>
+                {status.upstream && (
+                  <span className="shrink-0 font-mono text-[10px] text-muted">
+                    {status.behind > 0 ? `↓${status.behind}` : ""}
+                    {status.ahead > 0 ? `↑${status.ahead}` : ""}
+                  </span>
+                )}
+              </button>
+              <div
+                className="relative flex shrink-0 items-center rounded-md border border-line/80 bg-bg/60"
+                data-git-menu
+              >
                 <button
                   type="button"
-                  aria-label="抓取"
-                  title="抓取 (fetch)：只下载远程更新，不合并到本地"
+                  aria-label="获取"
+                  title="获取：下载远程更新，不自动合并到本地"
                   disabled={!!busy}
                   onClick={() => void fetchRepo(repo)}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-sky-400 hover:bg-sky-500/10 disabled:opacity-40"
+                  className="flex h-6 items-center gap-1 rounded-l-md px-1.5 text-[11px] text-sky-400 hover:bg-sky-500/10 disabled:opacity-40"
                 >
-                  <IconFetch />
+                  <UiIcon icon={CloudDownloadIcon} size={13} strokeWidth={1.7} />
+                  <span>获取</span>
                 </button>
                 <button
                   type="button"
-                  aria-label="拉取"
-                  title="拉取 (pull)：下载远程更新并合并到当前分支"
-                  disabled={!!busy}
-                  onClick={() => void pullRepo(repo)}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-emerald-400 hover:bg-emerald-500/10 disabled:opacity-40"
+                  aria-label="更多远程操作"
+                  title="更多远程操作"
+                  aria-haspopup="menu"
+                  aria-expanded={menu === "fetch"}
+                  onClick={() => setMenu(menu === "fetch" ? null : "fetch")}
+                  className="flex h-6 w-5 items-center justify-center rounded-r-md text-muted hover:bg-panel-2 hover:text-ink"
                 >
-                  <IconPull />
+                  <UiIcon icon={ChevronDownIcon} size={11} strokeWidth={1.8} />
+                </button>
+                {menu === "fetch" && (
+                  <div
+                    role="menu"
+                    aria-label="远程操作"
+                    className="absolute right-0 bottom-full z-30 mb-1 w-44 rounded-md border border-line bg-panel-2 p-1 shadow-xl"
+                  >
+                    <MenuItem
+                      icon={CloudDownloadIcon}
+                      iconClass="text-sky-400"
+                      label="获取"
+                      disabled={!!busy}
+                      onClick={() => {
+                        setMenu(null);
+                        void fetchRepo(repo);
+                      }}
+                    />
+                    <MenuItem
+                      icon={InboxDownloadIcon}
+                      iconClass="text-emerald-400"
+                      label="拉取"
+                      disabled={!!busy}
+                      onClick={() => {
+                        setMenu(null);
+                        void pullRepo(repo);
+                      }}
+                    />
+                    <MenuItem
+                      icon={InboxUploadIcon}
+                      iconClass="text-accent"
+                      label="推送"
+                      disabled={!!busy}
+                      onClick={() => {
+                        setMenu(null);
+                        void pushRepo(repo);
+                      }}
+                    />
+                    <div className="my-1 border-t border-line" />
+                    <MenuItem
+                      icon={GitBranchIcon}
+                      iconClass="text-muted"
+                      label="管理分支"
+                      onClick={() => {
+                        setMenu(null);
+                        openBranchPanel(repo);
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-2">
+              <textarea
+                aria-label="提交信息"
+                value={message}
+                onChange={(e) => {
+                  setMessage(e.target.value);
+                  if (localError) setLocalError(null);
+                }}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void submitCommit(commitMode);
+                  }
+                }}
+                rows={3}
+                placeholder={
+                  status.detached
+                    ? "输入提交信息（Ctrl+Enter 提交）"
+                    : `提交到 ${status.branch}（Ctrl+Enter 提交）`
+                }
+                className="w-full resize-none rounded-md border border-line bg-bg px-2 py-1.5 text-[12px] leading-relaxed text-ink outline-none placeholder:text-muted/70 focus:border-accent/70"
+              />
+            </div>
+
+            {(localError || (notice && notice.kind === "error")) && (
+              <p className="px-2 pt-1 text-[11px] text-red-400">{localError ?? notice?.text}</p>
+            )}
+
+            <div className="flex items-center justify-between gap-2 px-2 py-2">
+              <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-muted hover:text-ink">
+                <input
+                  type="checkbox"
+                  checked={amend}
+                  onChange={(e) => setAmend(e.target.checked)}
+                  className="accent-[#f0b429]"
+                />
+                修正上次提交
+              </label>
+              <div className="relative flex shrink-0 items-center" data-git-menu>
+                <button
+                  type="button"
+                  aria-label={commitLabel}
+                  disabled={commitDisabled}
+                  onClick={() => void submitCommit(commitMode)}
+                  className="flex h-7 items-center gap-1 rounded-l-md bg-accent px-2.5 text-[12px] font-semibold text-[#1a1405] hover:bg-accent-2 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <UiIcon icon={CheckIcon} size={13} strokeWidth={2.1} />
+                  <span>{commitLabel}</span>
                 </button>
                 <button
                   type="button"
-                  aria-label="推送"
-                  title="推送 (push)：上传本地提交到远程"
-                  disabled={!!busy}
-                  onClick={() => void pushRepo(repo)}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-accent hover:bg-accent/10 disabled:opacity-40"
+                  aria-label="提交选项"
+                  title="选择提交方式"
+                  aria-haspopup="menu"
+                  aria-expanded={menu === "commit"}
+                  onClick={() => setMenu(menu === "commit" ? null : "commit")}
+                  className="flex h-7 w-5 items-center justify-center rounded-r-md bg-accent/80 text-[#1a1405] hover:bg-accent-2 disabled:opacity-50"
                 >
-                  <IconPush />
+                  <UiIcon icon={ChevronDownIcon} size={11} strokeWidth={1.9} />
                 </button>
+                {menu === "commit" && (
+                  <div
+                    role="menu"
+                    aria-label="提交方式"
+                    className="absolute right-0 bottom-full z-30 mb-1 w-40 rounded-md border border-line bg-panel-2 p-1 shadow-xl"
+                  >
+                    <MenuItem
+                      icon={CheckIcon}
+                      label="提交已跟踪"
+                      checked={commitMode === "tracked"}
+                      disabled={!!busy}
+                      onClick={() => {
+                        setCommitMode("tracked");
+                        setMenu(null);
+                        void submitCommit("tracked");
+                      }}
+                    />
+                    <MenuItem
+                      icon={CheckIcon}
+                      label="提交已暂存"
+                      checked={commitMode === "staged"}
+                      disabled={!!busy}
+                      onClick={() => {
+                        setCommitMode("staged");
+                        setMenu(null);
+                        void submitCommit("staged");
+                      }}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </div>
-
-          <div className="flex min-h-0 flex-1 flex-col">
-            <section
-              aria-label="更改"
-              className={`flex min-h-0 flex-col ${changesOpen ? "flex-1 border-b border-line" : "shrink-0"}`}
-            >
-              <div className="flex h-7 shrink-0 items-center gap-1 px-1.5">
-                <button
-                  type="button"
-                  aria-label={changesOpen ? "折叠更改" : "展开更改"}
-                  title={changesOpen ? "折叠更改" : "展开更改"}
-                  onClick={toggleChanges}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-panel-2"
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto pb-2" data-testid="git-history">
+          {commits === null ? (
+            <p className="px-3 py-6 text-center text-xs text-muted">正在加载提交历史…</p>
+          ) : commits.length === 0 ? (
+            <p className="px-3 py-6 text-center text-xs text-muted">暂无提交记录。</p>
+          ) : (
+            commits.map((commitItem) => {
+              const expanded =
+                activeCommitDetail?.commit.hash === commitItem.hash && activeCommitDetail.repo === repo;
+              return (
+                <div
+                  key={commitItem.hash}
+                  className={`border-b border-line/50 ${expanded ? "bg-bg/20" : ""}`}
+                  data-testid="git-history-item"
+                  data-hash={commitItem.shortHash}
                 >
-                  <SmallChevron open={changesOpen} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="更改"
-                  onClick={showChanges}
-                  className="flex min-w-0 items-center gap-1 text-[11px] font-semibold tracking-wide text-muted hover:text-ink"
-                >
-                  <span>
-                    更改 (<span className="font-normal">{totalChanges}</span>)
-                  </span>
-                </button>
-                <span className="min-w-0 flex-1" />
-                <button
-                  type="button"
-                  aria-label="全部暂存所有更改"
-                  title="暂存所有未暂存的更改"
-                  disabled={!!busy || stageAllPaths.length === 0}
-                  onClick={() => void stage(repo, stageAllPaths)}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
-                >
-                  <IconStageAll />
-                </button>
-              </div>
-
-              {changesOpen && (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <div className="shrink-0 border-b border-line/70 p-2">
-                    <div className="relative">
-                      <textarea
-                        aria-label="提交信息"
-                        value={message}
-                        onChange={(e) => {
-                          setMessage(e.target.value);
-                          if (localError) setLocalError(null);
-                        }}
-                        onKeyDown={(e) => {
-                          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                            e.preventDefault();
-                            void submitCommit();
-                          }
-                        }}
-                        rows={2}
-                        placeholder={
-                          status.detached
-                            ? "提交信息（Ctrl+Enter 提交）"
-                            : `消息（Ctrl+Enter 在“${status.branch}”提交）`
-                        }
-                        className="w-full resize-none rounded-md border border-line bg-bg px-2 py-1.5 pr-7 text-xs leading-relaxed text-ink outline-none placeholder:text-muted/70 focus:border-accent/70"
-                      />
-                      <span aria-hidden className="pointer-events-none absolute right-2 bottom-2 text-muted/50">
-                        <IconSparkle />
-                      </span>
-                    </div>
-                    <div className="mt-1.5 flex items-center justify-between gap-2">
-                      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted hover:text-ink">
-                        <input
-                          type="checkbox"
-                          checked={amend}
-                          onChange={(e) => setAmend(e.target.checked)}
-                          className="accent-[#f0b429]"
-                        />
-                        修正上次提交
-                      </label>
-                      <span className="text-[10px] text-muted">{stagedCount} 个已暂存</span>
-                    </div>
-                    {(localError || (notice && notice.kind === "error")) && (
-                      <p className="mt-1.5 text-[11px] text-red-400">{localError ?? notice?.text}</p>
-                    )}
-                    <button
-                      type="button"
-                      aria-label="提交"
-                      disabled={!!busy || (!amend && (stagedCount === 0 || !message.trim()))}
-                      onClick={() => void submitCommit()}
-                      className="mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-accent text-xs font-semibold text-[#1a1405] hover:bg-accent-2 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <IconCheck />
-                      {amend ? "修正提交" : "提交"}
-                    </button>
-                  </div>
-
-                  {(status.conflicted.length > 0 || status.operation) && (
-                    <div
-                      data-testid="conflict-guide"
-                      className="mx-2 mt-2 shrink-0 rounded border border-red-500/40 bg-red-500/10 px-2 py-1.5 text-[11px]"
-                    >
-                      <div className="flex items-center gap-1 font-medium text-red-300">
-                        <UiIcon icon={Alert02Icon} size={14} strokeWidth={1.7} className="shrink-0" />
-                        {status.conflicted.length > 0
-                          ? `检测到 ${status.conflicted.length} 个冲突文件`
-                          : `正在进行${opLabel}`}
-                      </div>
-                      <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[10px] leading-relaxed text-muted">
-                        <li>打开冲突文件，编辑并保留需要的内容</li>
-                        <li>删除 &lt;&lt;&lt;&lt;&lt;&lt;&lt; / ======= / &gt;&gt;&gt;&gt;&gt;&gt;&gt; 标记</li>
-                        <li>点击「标记已解决」或暂存该文件</li>
-                      </ol>
-                      <div className="mt-1.5 flex flex-wrap gap-1">
-                        {firstConflict && (
-                          <button
-                            type="button"
-                            aria-label="打开冲突文件"
-                            onClick={() => void useWorkspace.getState().openFile(firstConflict.absPath)}
-                            className="rounded border border-red-500/35 px-2 py-0.5 text-[10px] text-red-200 hover:bg-red-500/15"
-                          >
-                            打开冲突文件
-                          </button>
-                        )}
-                        {status.operation && (
-                          <button
-                            type="button"
-                            aria-label={`放弃${opLabel}`}
-                            onClick={() => setPendingAbort(repo)}
-                            className="rounded border border-line px-2 py-0.5 text-[10px] text-muted hover:bg-panel hover:text-ink"
-                          >
-                            放弃{opLabel}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="min-h-0 flex-1 overflow-y-auto pb-2">
-                    {totalChanges === 0 ? (
-                      <p className="px-3 py-6 text-center text-xs text-muted">没有更改，工作区干净。</p>
-                    ) : (
-                      nonEmpty.map((group) => {
-                        const collapsed = !!collapsedGroups[group.key];
-                        return (
-                          <div key={group.key} className="mt-0.5">
-                            <div className="flex h-7 items-center gap-1 px-1.5">
-                              <button
-                                type="button"
-                                aria-label={`${collapsed ? "展开" : "折叠"}分组 ${group.title}`}
-                                title={collapsed ? "展开分组" : "折叠分组"}
-                                onClick={() => toggleGroup(group.key)}
-                                className="flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-panel-2"
-                              >
-                                <SmallChevron open={!collapsed} />
-                              </button>
-                              <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-muted">
-                                {group.title} ({group.items.length})
-                              </span>
-                              {group.key === "staged" ? (
-                                <button
-                                  type="button"
-                                  aria-label={`全部取消暂存 ${group.title}`}
-                                  title="全部取消暂存"
-                                  disabled={!!busy}
-                                  onClick={() =>
-                                    void unstage(
-                                      repo,
-                                      group.items.map((c) => c.path),
-                                    )
-                                  }
-                                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
-                                >
-                                  <UiIcon icon={MinusSignSquareIcon} size={14} strokeWidth={1.6} />
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  aria-label={`全部暂存 ${group.title}`}
-                                  title="全部暂存"
-                                  disabled={!!busy}
-                                  onClick={() =>
-                                    void stage(
-                                      repo,
-                                      group.items.map((c) => c.path),
-                                    )
-                                  }
-                                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-50"
-                                >
-                                  <UiIcon icon={ArrowDownToLineIcon} size={14} strokeWidth={1.7} />
-                                </button>
-                              )}
-                            </div>
-                            {!collapsed && (
-                              <div className="px-1">
-                                {group.items.map((item) => (
-                                  <GitChangeRow
-                                    key={`${group.key}-${item.path}`}
-                                    repo={repo}
-                                    item={item}
-                                    groupKey={group.key}
-                                    busy={busy}
-                                    onOpen={() => openChange(item, group.key)}
-                                    onDiscard={(path) => setPendingDiscard({ repo, paths: [path] })}
-                                  />
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              )}
-            </section>
-
-            <section
-              aria-label="时间线"
-              className={`flex min-h-0 flex-col ${timelineOpen ? "flex-1" : "shrink-0"}`}
-            >
-              <div className="flex h-7 shrink-0 items-center gap-1 px-1.5">
-                <button
-                  type="button"
-                  aria-label={timelineOpen ? "折叠时间线" : "展开时间线"}
-                  title={timelineOpen ? "折叠时间线" : "展开时间线"}
-                  onClick={() => setTimelineOpen((v) => !v)}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-panel-2"
-                >
-                  <SmallChevron open={timelineOpen} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="历史"
-                  onClick={showHistory}
-                  className="flex min-w-0 items-center gap-1 text-[11px] font-semibold tracking-wide text-muted hover:text-ink"
-                >
-                  <IconHistory />
-                  <span>时间线</span>
-                </button>
-                <span className="min-w-0 flex-1" />
-                <button
-                  type="button"
-                  aria-label="刷新历史"
-                  title="刷新提交历史"
-                  onClick={() => {
-                    if (repo) {
-                      void refreshLog(repo);
-                      void refresh(repo);
-                    }
-                  }}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
-                >
-                  <UiIcon icon={Refresh01Icon} size={14} strokeWidth={1.7} />
-                </button>
-              </div>
-              {timelineOpen && (
-                <div className="min-h-0 flex-1 overflow-y-auto pb-2">
-                  {commits === null ? (
-                    <p className="px-3 py-6 text-center text-xs text-muted">正在加载提交历史…</p>
-                  ) : commits.length === 0 ? (
-                    <p className="px-3 py-6 text-center text-xs text-muted">暂无提交记录。</p>
-                  ) : (
-                    graph.rows.map((row) => (
-                      <button
-                        key={row.commit.hash}
-                        type="button"
-                        aria-label={`提交 ${row.commit.shortHash}`}
-                        title={`${row.commit.hash}\n${row.commit.author} · ${row.commit.date}\n${row.commit.subject}`}
-                        onClick={() => void openCommitDetail(repo, row.commit)}
-                        className="flex w-full items-center gap-1 pr-2 text-left hover:bg-panel-2"
-                      >
-                        <GraphCell row={row} maxLanes={graph.maxLanes} />
-                        <span className="min-w-0 flex-1 py-1">
-                          <span className="flex flex-wrap items-center gap-1">
-                            {row.commit.refs.map((ref) => (
-                              <span
-                                key={ref}
-                                className={`rounded px-1 text-[10px] leading-4 ${refBadgeClass(ref)}`}
-                              >
-                                {refLabel(ref)}
-                              </span>
-                            ))}
-                            <span className="min-w-0 truncate text-[12px] text-ink">
-                              {row.commit.subject}
-                            </span>
-                          </span>
-                          <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted">
-                            <span className="font-mono">{row.commit.shortHash}</span>
-                            <span className="min-w-0 truncate">{row.commit.author}</span>
-                            <span className="ml-auto shrink-0">{shortTime(row.commit.date)}</span>
-                          </span>
+                  <button
+                    type="button"
+                    aria-label={`提交 ${commitItem.shortHash}`}
+                    aria-expanded={expanded}
+                    title={`${commitItem.hash}\n${commitItem.author} · ${commitItem.date}\n${commitItem.subject}`}
+                    onClick={() => {
+                      if (!repo) return;
+                      if (expanded) closeCommitDetail();
+                      else void openCommitDetail(repo, commitItem);
+                    }}
+                    className="flex w-full flex-col gap-1 px-3 py-2 text-left hover:bg-panel-2/60"
+                  >
+                    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      {commitItem.refs.map((ref) => (
+                        <span
+                          key={ref}
+                          className={`rounded px-1 text-[10px] leading-4 ${refBadgeClass(ref)}`}
+                        >
+                          {refLabel(ref)}
                         </span>
-                      </button>
-                    ))
+                      ))}
+                      <span className="min-w-0 flex-1 truncate text-[13px] leading-5 text-ink">
+                        {commitItem.subject}
+                      </span>
+                    </span>
+                    <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted">
+                      <UiIcon icon={UserIcon} size={12} strokeWidth={1.6} className="shrink-0" />
+                      <span className="min-w-0 max-w-[45%] truncate">{commitItem.author}</span>
+                      <span className="shrink-0">·</span>
+                      <span className="shrink-0">{relativeTime(commitItem.date)}</span>
+                      <span className="shrink-0">·</span>
+                      <span className="shrink-0 font-mono text-[10.5px]">{commitItem.shortHash}</span>
+                    </span>
+                  </button>
+                  {expanded && activeCommitDetail && (
+                    <div className="border-t border-line/50 bg-bg/30 px-2 py-1.5" data-testid="git-commit-files">
+                      {activeCommitDetail.loading ? (
+                        <p className="px-1 py-1.5 text-[11px] text-muted">正在加载改动…</p>
+                      ) : activeCommitDetail.files.length === 0 ? (
+                        <p className="px-1 py-1.5 text-[11px] text-muted">没有文件改动。</p>
+                      ) : (
+                        activeCommitDetail.files.map((file) => (
+                          <button
+                            key={file.path}
+                            type="button"
+                            aria-label={`查看提交文件 ${file.path}`}
+                            onClick={() => {
+                              if (!repo) return;
+                              openDiff({
+                                repo,
+                                path: file.path,
+                                absPath: file.absPath,
+                                mode: "commit",
+                                rev: commitItem.hash,
+                                title: commitItem.subject,
+                              });
+                            }}
+                            className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11.5px] hover:bg-panel-2"
+                          >
+                            <StatusIcon status={file.status} />
+                            <span className="max-w-[55%] shrink-0 truncate text-ink">
+                              {baseName(file.path)}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-[10.5px] text-muted/80">
+                              {dirName(file.path)}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-muted">查看</span>
+                          </button>
+                        ))
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </section>
-          </div>
-        </>
+              );
+            })
+          )}
+        </div>
       )}
 
       {pendingAbort && (

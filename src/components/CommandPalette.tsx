@@ -264,7 +264,7 @@ export function CommandPalette() {
       },
       {
         id: "git-fetch",
-        title: "Git: 抓取 (fetch)",
+        title: "Git: 获取远程更新 (fetch)",
         run: () => {
           close();
           const git = useGit.getState();

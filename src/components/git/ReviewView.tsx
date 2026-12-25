@@ -3,7 +3,7 @@ import { Cancel01Icon, EyeIcon } from "@hugeicons/core-free-icons";
 
 import { UiIcon } from "../icons";
 import type { GitChange, GitDiffMode, GitRepoStatus } from "../../lib/tauri";
-import { baseName, dirName, useGit } from "../../stores/git";
+import { baseName, dirName, useGit, type ReviewScope } from "../../stores/git";
 import { DiffView } from "./DiffView";
 
 const STATUS_COLOR: Record<string, string> = {
@@ -28,7 +28,7 @@ interface ReviewFile {
   priority: number;
 }
 
-function collectReviewFiles(status: GitRepoStatus): ReviewFile[] {
+function collectReviewFiles(status: GitRepoStatus, scope: ReviewScope): ReviewFile[] {
   const map = new Map<string, ReviewFile>();
   const add = (
     items: GitChange[],
@@ -59,10 +59,18 @@ function collectReviewFiles(status: GitRepoStatus): ReviewFile[] {
     }
   };
   // Higher priority wins as the selected diff mode.
-  add(status.conflicted, "conflict", "冲突", 4);
-  add(status.unstaged, "unstaged", "未暂存", 3);
-  add(status.staged, "staged", "已暂存", 2);
-  add(status.untracked, "untracked", "未跟踪", 1);
+  if (scope === "all") {
+    add(status.conflicted, "conflict", "冲突", 4);
+    add(status.unstaged, "unstaged", "未暂存", 3);
+    add(status.staged, "staged", "已暂存", 2);
+    add(status.untracked, "untracked", "未跟踪", 1);
+  } else if (scope === "staged") {
+    add(status.staged, "staged", "已暂存", 2);
+  } else {
+    add(status.conflicted, "conflict", "冲突", 4);
+    add(status.unstaged, "unstaged", "未暂存", 3);
+    add(status.untracked, "untracked", "未跟踪", 1);
+  }
   return [...map.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
 
@@ -76,11 +84,15 @@ export function ReviewView() {
   const open = useGit((s) => s.reviewOpen);
   const repo = useGit((s) => s.reviewRepo);
   const repos = useGit((s) => s.repos);
+  const reviewScope = useGit((s) => s.reviewScope);
   const closeReview = useGit((s) => s.closeReview);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
   const status = repo ? repos[repo] : undefined;
-  const files = useMemo(() => (status ? collectReviewFiles(status) : []), [status]);
+  const files = useMemo(
+    () => (status ? collectReviewFiles(status, reviewScope) : []),
+    [status, reviewScope],
+  );
 
   useEffect(() => {
     if (open) setSelectedPath(null);

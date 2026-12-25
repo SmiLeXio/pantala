@@ -4,7 +4,8 @@
 //! Every command is asynchronous from the frontend's point of view and returns
 //! plain, serializable data.
 
-use std::io::Write;
+use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -72,6 +73,14 @@ pub struct GitFilePair {
     pub new: String,
     pub old_label: String,
     pub new_label: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitFileStat {
+    pub path: String,
+    pub additions: u32,
+    pub deletions: u32,
 }
 
 struct GitOutput {
@@ -824,6 +833,128 @@ pub async fn git_commit(repo: String, message: String, amend: bool) -> Result<St
     Ok(combined_output(&out))
 }
 
+fn parse_numstat_z(text: &str, map: &mut HashMap<String, (u32, u32)>) {
+    for entry in text.split('\0') {
+        if entry.is_empty() {
+            continue;
+        }
+        let mut parts = entry.splitn(3, '\t');
+        let add = parts.next().unwrap_or("");
+        let del = parts.next().unwrap_or("");
+        let path = parts.next().unwrap_or("");
+        if path.is_empty() {
+            continue;
+        }
+        let additions = add.parse::<u32>().ok();
+        let deletions = del.parse::<u32>().ok();
+        let slot = map.entry(path.to_string()).or_insert((0, 0));
+        // Binary files report `-` for both counts; keep a zero entry so the UI
+        // can still show a neutral "+0 -0" instead of omitting the stat.
+        if let Some(n) = additions {
+            slot.0 = slot.0.saturating_add(n);
+        }
+        if let Some(n) = deletions {
+            slot.1 = slot.1.saturating_add(n);
+        }
+    }
+}
+
+fn safe_relative_path(rel: &str) -> bool {
+    if rel.trim().is_empty() || rel.contains('\0') {
+        return false;
+    }
+    let p = Path::new(rel);
+    if p.is_absolute() {
+        return false;
+    }
+    !rel
+        .split(['/', '\\'])
+        .any(|part| part.is_empty() || part == ".." || part.ends_with(':'))
+}
+
+/// Count lines in an untracked file without loading it fully into memory.
+/// Files that look binary (NUL byte in the first chunk) report zero lines.
+fn count_file_lines(path: &Path) -> u32 {
+    let mut file = match std::fs::File::open(path) {
+        Ok(f) if f.metadata().map(|m| m.is_file()).unwrap_or(false) => f,
+        _ => return 0,
+    };
+    let mut buf = [0u8; 64 * 1024];
+    let mut lines: u32 = 0;
+    let mut last_byte: Option<u8> = None;
+    let mut saw_any = false;
+    loop {
+        let n = match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => return 0,
+        };
+        saw_any = true;
+        let chunk = &buf[..n];
+        if chunk.contains(&0) {
+            return 0;
+        }
+        lines = lines.saturating_add(chunk.iter().filter(|&&b| b == b'\n').count() as u32);
+        last_byte = Some(chunk[n - 1]);
+    }
+    if !saw_any {
+        return 0;
+    }
+    if last_byte != Some(b'\n') {
+        lines = lines.saturating_add(1);
+    }
+    lines
+}
+
+/// Per-file added/deleted line counts for the current uncommitted changes
+/// (working tree compared with HEAD, including staged changes), plus line
+/// counts for the supplied untracked paths. Kept separate from `git_status`
+/// so the fast libgit2 status path stays free of CLI spawns.
+#[tauri::command]
+pub async fn git_change_stats(
+    repo: String,
+    untracked: Vec<String>,
+) -> Result<Vec<GitFileStat>, AppError> {
+    let mut map: HashMap<String, (u32, u32)> = HashMap::new();
+    if has_head(&repo) {
+        let out = git_ok(
+            &repo,
+            &["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "HEAD"],
+            "读取行数统计",
+        )?;
+        parse_numstat_z(&out.stdout, &mut map);
+    } else {
+        // Unborn branch: compare the index and worktree against the empty tree.
+        for args in [
+            vec!["diff", "--cached", "--numstat", "-z", "--no-renames", "--no-ext-diff"],
+            vec!["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff"],
+        ] {
+            if let Ok(out) = run_git(&repo, &args) {
+                if out.ok {
+                    parse_numstat_z(&out.stdout, &mut map);
+                }
+            }
+        }
+    }
+    for rel in untracked {
+        if !safe_relative_path(&rel) {
+            continue;
+        }
+        let additions = count_file_lines(&Path::new(&repo).join(&rel));
+        map.entry(rel).or_insert((additions, 0));
+    }
+    let mut stats: Vec<GitFileStat> = map
+        .into_iter()
+        .map(|(path, (additions, deletions))| GitFileStat {
+            path,
+            additions,
+            deletions,
+        })
+        .collect();
+    stats.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(stats)
+}
+
 #[tauri::command]
 pub async fn git_commit_files(repo: String, hash: String) -> Result<Vec<GitChange>, AppError> {
     let out = git_ok(
@@ -1081,10 +1212,10 @@ pub async fn git_file_pair(
 
 #[tauri::command]
 pub async fn git_fetch(repo: String) -> Result<String, AppError> {
-    let out = git_ok(&repo, &["fetch", "--all", "--prune"], "抓取远程")?;
+    let out = git_ok(&repo, &["fetch", "--all", "--prune"], "获取远程")?;
     let text = combined_output(&out);
     if text.is_empty() {
-        Ok("已抓取远程更新".to_string())
+        Ok("已获取远程更新".to_string())
     } else {
         Ok(text)
     }

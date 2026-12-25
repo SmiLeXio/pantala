@@ -33,6 +33,8 @@ import { perfStat } from "../lib/perf";
 
 export type SidebarMode = "explorer" | "git" | "search";
 export type GitView = "changes" | "history";
+/** Which slice of uncommitted changes the Git panel shows / reviews. */
+export type ReviewScope = "all" | "staged" | "unstaged";
 
 export interface GitDiffTarget {
   repo: string;
@@ -86,8 +88,9 @@ interface GitState {
   openBranchPanel: (repo?: string) => void;
   openDiff: (target: GitDiffTarget) => void;
   closeDiff: () => void;
-  openReview: (repo?: string) => void;
+  openReview: (repo?: string, scope?: ReviewScope) => void;
   closeReview: () => void;
+  reviewScope: ReviewScope;
   applyHunk: (
     target: GitDiffTarget,
     patch: string,
@@ -104,6 +107,8 @@ interface GitState {
   discard: (repo: string, paths: string[]) => Promise<boolean>;
   ignorePath: (repo: string, relPath: string) => Promise<boolean>;
   commit: (repo: string, message: string, amend: boolean) => Promise<boolean>;
+  /** Stage pending tracked changes (and conflicts), then commit; untracked files stay out unless already staged. */
+  commitTracked: (repo: string, message: string, amend: boolean) => Promise<boolean>;
   checkout: (repo: string, name: string, dirtyMode?: "carry" | "stash") => Promise<boolean>;
   createBranch: (repo: string, name: string) => Promise<boolean>;
   renameBranch: (repo: string, oldName: string, newName: string) => Promise<boolean>;
@@ -197,6 +202,7 @@ export const useGit = create<GitState>((set, get) => {
     diffVersion: 0,
     reviewOpen: false,
     reviewRepo: null,
+    reviewScope: "all",
     commitDetail: null,
     logs: {},
     branches: [],
@@ -313,10 +319,16 @@ export const useGit = create<GitState>((set, get) => {
       set({ diffView: null });
     },
 
-    openReview(repo) {
+    openReview(repo, scope) {
       const target = repo ?? get().activeRepo ?? Object.keys(get().repos)[0] ?? null;
       if (!target) return;
-      set({ reviewOpen: true, reviewRepo: target, activeRepo: target, diffView: null });
+      set({
+        reviewOpen: true,
+        reviewRepo: target,
+        reviewScope: scope ?? "all",
+        activeRepo: target,
+        diffView: null,
+      });
     },
 
     closeReview() {
@@ -425,6 +437,26 @@ export const useGit = create<GitState>((set, get) => {
       });
     },
 
+    async commitTracked(repo, message, amend) {
+      return op("提交", async () => {
+        const status = get().repos[repo] ?? (await gitStatus(repo));
+        const trackedPending = [
+          ...new Set([...status.conflicted, ...status.unstaged].map((c) => c.path)),
+        ];
+        try {
+          if (trackedPending.length > 0) await gitStage(repo, trackedPending);
+          const out = await gitCommit(repo, message, amend);
+          await Promise.all([refreshRepo(repo), get().refreshLog(repo)]);
+          const first = out.split("\n").find((l) => l.trim().length > 0)?.trim();
+          return first ? `已提交：${first}` : "提交成功";
+        } catch (err) {
+          // A failed stage/commit can still leave the index or worktree changed.
+          await refreshRepo(repo);
+          throw err;
+        }
+      });
+    },
+
     async checkout(repo, name, dirtyMode) {
       return op("切换分支", async () => {
         const msg = await gitCheckout(repo, name, dirtyMode);
@@ -458,7 +490,7 @@ export const useGit = create<GitState>((set, get) => {
     },
 
     async fetch(repo) {
-      return op("抓取中", async () => {
+      return op("获取中", async () => {
         const msg = await gitFetch(repo);
         await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().refreshLog(repo)]);
         return msg;

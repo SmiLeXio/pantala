@@ -188,6 +188,12 @@ export interface GitFilePair {
   newLabel: string;
 }
 
+export interface GitFileStat {
+  path: string;
+  additions: number;
+  deletions: number;
+}
+
 export type GitDiffMode = "staged" | "unstaged" | "untracked" | "conflict" | "commit";
 
 export const gitFindRepo = (path: string) => invoke<string | null>("git_find_repo", { path });
@@ -257,6 +263,9 @@ export const gitIgnorePath = (repo: string, relPath: string) =>
 
 export const gitCommit = (repo: string, message: string, amend: boolean) =>
   invoke<string>("git_commit", { repo, message, amend });
+
+export const gitChangeStats = (repo: string, untracked: string[]) =>
+  invoke<GitFileStat[]>("git_change_stats", { repo, untracked });
 
 export const gitCommitFiles = async (repo: string, hash: string) => {
   const files = await invoke<RawGitChange[]>("git_commit_files", { repo, hash });

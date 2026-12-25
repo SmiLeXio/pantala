@@ -14,7 +14,6 @@ import { Editor } from "../components/editor/Editor";
 import { TabBar } from "../components/editor/TabBar";
 import { Sidebar } from "../components/explorer/Sidebar";
 import { BranchPanel } from "../components/git/BranchPanel";
-import { CommitDetail } from "../components/git/CommitDetail";
 import { DiffView } from "../components/git/DiffView";
 import { GitSidebar } from "../components/git/GitSidebar";
 import { ReviewView } from "../components/git/ReviewView";
@@ -466,7 +465,6 @@ export default function App() {
       {gotoOpen && <GotoLine />}
       <PendingCloseDialog />
       <BranchPanel />
-      <CommitDetail />
       {shortcutsOpen && <ShortcutsPanel onClose={() => useWorkspace.getState().setShortcutsOpen(false)} />}
       {perfOpen && <PerfPanel onClose={() => useWorkspace.getState().setPerfOpen(false)} />}
       <WindowResizeHandles />

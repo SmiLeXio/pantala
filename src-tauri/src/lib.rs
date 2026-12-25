@@ -9,7 +9,7 @@ use commands::fs::{
     settings_path, write_file_atomic,
 };
 use commands::git::{
-    git_abort_operation, git_apply_patch, git_branches, git_checkout, git_commit,
+    git_abort_operation, git_apply_patch, git_branches, git_change_stats, git_checkout, git_commit,
     git_commit_files, git_create_branch, git_delete_branch, git_diff, git_discard, git_fetch,
     git_file_pair, git_find_repo, git_ignore_path, git_log, git_pull, git_push, git_rename_branch,
     git_stage, git_status, git_unstage,
@@ -55,6 +55,7 @@ pub fn run() {
             git_abort_operation,
             open_terminal,
             git_status,
+            git_change_stats,
             git_branches,
             git_checkout,
             git_create_branch,
