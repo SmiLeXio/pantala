@@ -4,6 +4,11 @@ use tauri::Manager;
 use tauri::webview::{PermissionKind, PermissionResponse};
 
 use commands::clipboard::copy_to_clipboard;
+use commands::db::{
+    db_connection_delete, db_connection_save, db_connections_load, db_disconnect, db_history_load,
+    db_history_save, db_list_databases, db_open_session, db_test_connection, DbState,
+};
+
 use commands::fs::{
     create_dir, create_file, delete_path, list_dir, open_external_url, read_file, rename_path,
     reveal_in_explorer, settings_path, write_file_atomic,
@@ -31,6 +36,7 @@ pub fn run() {
         })
         .setup(|app| {
             app.manage(SearchState::default());
+            app.manage(DbState::default());
             app.manage(WatchState::new(app.handle().clone()));
             app.manage(TerminalState::default());
             Ok(())
@@ -38,6 +44,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_dir,
             read_file,
+            db_connections_load,
+            db_connection_save,
+            db_connection_delete,
+            db_test_connection,
+            db_open_session,
+            db_disconnect,
+            db_list_databases,
+            db_history_load,
+            db_history_save,
             write_file_atomic,
             settings_path,
             create_file,

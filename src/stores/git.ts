@@ -39,7 +39,7 @@ import {
 } from "../lib/tauri";
 import { perfStat } from "../lib/perf";
 
-export type SidebarMode = "explorer" | "git" | "search";
+export type SidebarMode = "explorer" | "git" | "search" | "db";
 export type GitView = "changes" | "history";
 /** Which slice of uncommitted changes the Git panel shows / reviews. */
 export type ReviewScope = "all" | "staged" | "unstaged";

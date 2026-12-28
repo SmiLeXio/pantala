@@ -25,3 +25,11 @@ encoding_rs = "0.8"
 regex = "1"
 git2 = { version = "0.22.0", default-features = false }
 portable-pty = "0.9"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "mysql", "postgres", "sqlite", "chrono", "uuid", "json", "bigdecimal"] }
+futures-util = "0.3"
+uuid = { version = "1", features = ["v4"] }
+tokio = { version = "1", features = ["time", "sync"] }
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"

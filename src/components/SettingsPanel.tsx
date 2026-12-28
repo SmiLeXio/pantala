@@ -12,7 +12,7 @@ export function SettingsPanel() {
 
   const numberInput = (
     label: string,
-    key: "fontSize" | "tabSize" | "autoSaveDelay",
+    key: "fontSize" | "tabSize" | "autoSaveDelay" | "dbMaxRows" | "dbQueryTimeoutMs",
     attrs: { min: number; max: number; step?: number },
   ) => (
     <label className="flex items-center justify-between gap-4 py-1.5 text-[12px] text-muted">
@@ -33,7 +33,7 @@ export function SettingsPanel() {
     </label>
   );
 
-  const checkbox = (label: string, key: "lineNumbers" | "wordWrap" | "autoSave" | "trimTrailingWhitespace" | "showHidden" | "showIgnored" | "cursorSmoothCaretAnimation") => (
+  const checkbox = (label: string, key: "lineNumbers" | "wordWrap" | "autoSave" | "trimTrailingWhitespace" | "showHidden" | "showIgnored" | "cursorSmoothCaretAnimation" | "dbAllowWrite") => (
     <label className="flex cursor-pointer items-center justify-between gap-4 py-1.5 text-[12px] text-muted hover:text-ink">
       <span>{label}</span>
       <input
@@ -144,6 +144,16 @@ export function SettingsPanel() {
           </p>
           {checkbox("显示被忽略文件（.gitignore / .ignore）", "showIgnored")}
           {checkbox("显示隐藏文件", "showHidden")}
+
+          <p className="mt-3 border-t border-line pt-2 pb-0.5 text-[11px] font-semibold tracking-wider text-muted uppercase">
+            数据库
+          </p>
+          <div className="pb-1 text-[11px] leading-relaxed text-muted/80">
+            默认只读，不会执行任何修改数据的语句。开启写操作后，UPDATE / DELETE / DDL 仍需逐次确认，无 WHERE 的 UPDATE / DELETE 会额外警告；单个连接也可单独设为只读。
+          </div>
+          {checkbox("允许数据库写操作", "dbAllowWrite")}
+          {numberInput("查询结果行数上限", "dbMaxRows", { min: 10, max: 100000, step: 100 })}
+          {numberInput("查询超时 (ms)", "dbQueryTimeoutMs", { min: 1000, max: 600000, step: 1000 })}
         </div>
         <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-2">
           <button

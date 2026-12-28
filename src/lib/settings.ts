@@ -30,6 +30,12 @@ export interface EditorSettings {
   trimTrailingWhitespace: boolean;
   showHidden: boolean;
   showIgnored: boolean;
+  /** Allow mutating SQL / DDL in the database module. Default off (read-only). */
+  dbAllowWrite: boolean;
+  /** Maximum rows pulled per query result in the SQL editor. */
+  dbMaxRows: number;
+  /** Per-statement timeout for SQL queries, in milliseconds. */
+  dbQueryTimeoutMs: number;
 }
 
 export const DEFAULT_FONT_FAMILY =
@@ -49,6 +55,9 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   trimTrailingWhitespace: false,
   showHidden: true,
   showIgnored: true,
+  dbAllowWrite: false,
+  dbMaxRows: 1000,
+  dbQueryTimeoutMs: 30000,
 };
 
 /** Version written to settings.json; bumped when defaults need a one-time migration. */
@@ -104,6 +113,14 @@ export function parseSettings(raw: unknown): EditorSettings {
     typeof data.autoSaveDelay === "number" && Number.isFinite(data.autoSaveDelay)
       ? clamp(Math.round(data.autoSaveDelay), 200, 10_000)
       : d.autoSaveDelay;
+  const dbMaxRows =
+    typeof data.dbMaxRows === "number" && Number.isFinite(data.dbMaxRows)
+      ? clamp(Math.round(data.dbMaxRows), 10, 100000)
+      : d.dbMaxRows;
+  const dbQueryTimeoutMs =
+    typeof data.dbQueryTimeoutMs === "number" && Number.isFinite(data.dbQueryTimeoutMs)
+      ? clamp(Math.round(data.dbQueryTimeoutMs), 1000, 600000)
+      : d.dbQueryTimeoutMs;
   const bool = (key: keyof EditorSettings): boolean =>
     typeof data[key] === "boolean" ? (data[key] as boolean) : (d[key] as boolean);
   return {
@@ -120,6 +137,9 @@ export function parseSettings(raw: unknown): EditorSettings {
     trimTrailingWhitespace: bool("trimTrailingWhitespace"),
     showHidden: bool("showHidden"),
     showIgnored: bool("showIgnored"),
+    dbAllowWrite: bool("dbAllowWrite"),
+    dbMaxRows,
+    dbQueryTimeoutMs,
   };
 }
 

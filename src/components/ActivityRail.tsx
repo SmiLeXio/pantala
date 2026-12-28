@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import {
   ComputerTerminal01Icon,
+  Database01Icon,
   Folder01Icon,
   GitBranchIcon,
   KeyboardIcon,
@@ -25,6 +26,20 @@ function openSidebarMode(mode: SidebarMode) {
   if (!ws.sidebarVisible) ws.toggleSidebar();
   if (git.sidebarMode !== mode) git.setSidebarMode(mode);
   if (mode === "search") useSearch.getState().requestFocus();
+}
+
+async function openDbSidebar() {
+  const ws = useWorkspace.getState();
+  const git = useGit.getState();
+  if (ws.sidebarVisible && git.sidebarMode === "db") {
+    ws.toggleSidebar();
+    return;
+  }
+  if (!ws.sidebarVisible) ws.toggleSidebar();
+  if (git.sidebarMode !== "db") git.setSidebarMode("db");
+  // Load the database store and connection list only on first use.
+  const { useDbStore } = await import("../stores/db");
+  void useDbStore.getState().loadConnections();
 }
 
 function RailButton({
@@ -121,6 +136,14 @@ export function ActivityRail() {
           onClick={() => openSidebarMode("search")}
         >
           <UiIcon icon={Search01Icon} size={19} strokeWidth={1.6} />
+        </RailButton>
+        <RailButton
+          label="数据库"
+          title="数据库"
+          active={sidebarOpen && sidebarMode === "db"}
+          onClick={() => void openDbSidebar()}
+        >
+          <UiIcon icon={Database01Icon} size={19} strokeWidth={1.6} />
         </RailButton>
         <RailButton
           label="源代码管理"

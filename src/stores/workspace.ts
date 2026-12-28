@@ -131,6 +131,8 @@ interface WorkspaceState {
   markdownModes: Record<string, MarkdownViewMode>;
   shortcutsOpen: boolean;
   perfOpen: boolean;
+  /** True while the database workspace (SQL / data tabs) replaces the file editor area. */
+  dbWorkspaceOpen: boolean;
 
   init: () => Promise<void>;
   loadSettingsFromDisk: () => Promise<void>;
@@ -143,6 +145,7 @@ interface WorkspaceState {
   setMarkdownMode: (tabId: string, mode: MarkdownViewMode) => void;
   setShortcutsOpen: (open: boolean) => void;
   setPerfOpen: (open: boolean) => void;
+  setDbWorkspaceOpen: (open: boolean) => void;
   saveAll: () => Promise<void>;
   openTerminalHere: () => Promise<void>;
   toggleSidebar: () => void;
@@ -407,6 +410,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       activePane: tab.pane,
       activeTabId: id,
       cursor: cursorForTab(id),
+      dbWorkspaceOpen: false,
     });
     get().persist();
     void useGit.getState().refreshForPath(tab.path);
@@ -453,6 +457,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     markdownModes: {},
     shortcutsOpen: false,
     perfOpen: isPerfRequested(),
+    dbWorkspaceOpen: false,
 
     // -----------------------------------------------------------------------
     // Startup & settings
@@ -574,6 +579,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
     setPerfOpen(open) {
       set({ perfOpen: open });
+    },
+
+    setDbWorkspaceOpen(open) {
+      set({ dbWorkspaceOpen: open });
     },
 
     async saveAll() {

@@ -1,0 +1,410 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  Add01Icon,
+  ArrowDown01Icon,
+  ArrowRight01Icon,
+  Database01Icon,
+  Delete02Icon,
+  Edit02Icon,
+  Refresh01Icon,
+  Search01Icon,
+  TestTube01Icon,
+} from "@hugeicons/core-free-icons";
+
+import { UiIcon } from "../icons";
+import type { DbConnection } from "../../lib/db";
+import { formatError } from "../../lib/tauri";
+import { useDbStore } from "../../stores/db";
+import { ConnectionForm } from "./ConnectionForm";
+import { connectionTarget, kindShort, sourceLabel } from "./dbUi";
+
+interface Notice {
+  kind: "info" | "error";
+  text: string;
+}
+
+export default function DbSidebar() {
+  const connections = useDbStore((s) => s.connections);
+  const loaded = useDbStore((s) => s.connectionsLoaded);
+  const loading = useDbStore((s) => s.connectionsLoading);
+  const connectionsError = useDbStore((s) => s.connectionsError);
+  const filter = useDbStore((s) => s.filter);
+  const setFilter = useDbStore((s) => s.setFilter);
+  const loadConnections = useDbStore((s) => s.loadConnections);
+  const deleteConnection = useDbStore((s) => s.deleteConnection);
+  const testConnection = useDbStore((s) => s.testConnection);
+  const expanded = useDbStore((s) => s.expanded);
+  const databases = useDbStore((s) => s.databases);
+  const toggleConnExpand = useDbStore((s) => s.toggleConnExpand);
+  const loadDatabases = useDbStore((s) => s.loadDatabases);
+  const refreshTree = useDbStore((s) => s.refreshTree);
+  const disconnectConnection = useDbStore((s) => s.disconnectConnection);
+  const sessions = useDbStore((s) => s.sessions);
+
+  const [editing, setEditing] = useState<DbConnection | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<DbConnection | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [testingId, setTestingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!loaded) void loadConnections();
+  }, [loaded, loadConnections]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const filtered = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (!q) return connections;
+    return connections.filter((c) => {
+      const hay = [
+        c.name,
+        c.host ?? "",
+        c.database ?? "",
+        c.user ?? "",
+        c.filePath ?? "",
+        kindShort(c.kind),
+        sourceLabel(c.source),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [connections, filter]);
+
+  const handleTest = async (conn: DbConnection) => {
+    setTestingId(conn.id);
+    setNotice(null);
+    try {
+      const result = await testConnection({
+        id: conn.id,
+        name: conn.name,
+        kind: conn.kind,
+        host: conn.host,
+        port: conn.port,
+        database: conn.database,
+        user: conn.user,
+        ssl: conn.ssl,
+        sslCaPath: conn.sslCaPath,
+        filePath: conn.filePath,
+        readOnly: conn.readOnly,
+        color: conn.color,
+        note: conn.note,
+        source: conn.source,
+      });
+      setNotice({
+        kind: result.ok ? "info" : "error",
+        text: result.ok
+          ? `${conn.name} 连接成功${result.serverVersion ? ` · ${result.serverVersion}` : ""} · ${result.elapsedMs} ms`
+          : `${conn.name} 连接失败：${result.message}`,
+      });
+    } catch (err) {
+      setNotice({ kind: "error", text: formatError(err) });
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const handleRefresh = async () => {
+    setNotice(null);
+    try {
+      await loadConnections();
+      for (const conn of connections) {
+        if (expanded[`conn:${conn.id}`]) await refreshTree(conn.id);
+      }
+    } catch (err) {
+      setNotice({ kind: "error", text: formatError(err) });
+    }
+  };
+
+  const isConnected = (connId: string) =>
+    Object.keys(sessions).some((key) => key.startsWith(`${connId}::`));
+
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-testid="db-sidebar">
+      <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-1.5">
+        <div className="flex items-center gap-1.5">
+          <UiIcon icon={Database01Icon} size={15} className="text-muted" />
+          <span className="text-[12px] font-medium text-ink">数据库</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-label="新建连接"
+            title="新建连接"
+            data-testid="db-new-connection"
+            onClick={() => setCreating(true)}
+            className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
+          >
+            <UiIcon icon={Add01Icon} size={15} />
+          </button>
+          <button
+            type="button"
+            aria-label="刷新数据库连接"
+            title="刷新连接与数据库列表"
+            data-testid="db-refresh"
+            onClick={() => void handleRefresh()}
+            className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
+          >
+            <UiIcon icon={Refresh01Icon} size={14} className={loading ? "animate-spin" : ""} />
+          </button>
+        </div>
+      </div>
+
+      <div className="px-3 pb-2">
+        <div className="flex h-7 items-center gap-1.5 rounded border border-line bg-bg px-2">
+          <UiIcon icon={Search01Icon} size={13} className="shrink-0 text-muted" />
+          <input
+            aria-label="过滤数据库连接"
+            data-testid="db-connection-filter"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="过滤连接…"
+            className="min-w-0 flex-1 bg-transparent text-[12px] text-ink outline-none placeholder:text-muted/70"
+          />
+        </div>
+      </div>
+
+      {notice && (
+        <div
+          data-testid="db-sidebar-notice"
+          className={`mx-3 mb-2 rounded border px-2.5 py-1.5 text-[11px] break-all ${
+            notice.kind === "error"
+              ? "border-red-500/40 bg-red-500/10 text-red-400"
+              : "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {connectionsError && (
+          <div className="mx-1 rounded border border-red-500/40 bg-red-500/10 px-2.5 py-2 text-[11px] break-all text-red-400">
+            {connectionsError}
+          </div>
+        )}
+        {!connectionsError && loaded && connections.length === 0 && (
+          <div className="mx-1 mt-2 rounded-lg border border-dashed border-line px-3 py-5 text-center">
+            <p className="text-[12px] text-muted">还没有数据库连接</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted/75">
+              点击上方 + 新建连接，或从本机已有数据库工具导入。打开连接时才会建立连接池，空闲 5 分钟自动释放。
+            </p>
+            <button
+              type="button"
+              onClick={() => setCreating(true)}
+              className="mt-3 rounded bg-accent px-3 py-1 text-[12px] font-medium text-[#1a1405] hover:bg-accent-2"
+            >
+              新建连接
+            </button>
+          </div>
+        )}
+        {!connectionsError && connections.length > 0 && filtered.length === 0 && (
+          <div className="px-2 py-4 text-center text-[11px] text-muted">没有匹配的连接</div>
+        )}
+
+        {filtered.map((conn) => {
+          const open = !!expanded[`conn:${conn.id}`];
+          const dbState = databases[conn.id];
+          const connected = isConnected(conn.id);
+          return (
+            <div key={conn.id} className="mb-0.5" data-testid="db-connection-row">
+              <div
+                className={`group flex items-center gap-1 rounded-md px-1.5 py-1.5 hover:bg-panel-2/70 ${
+                  open ? "bg-panel-2/40" : ""
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-label={open ? "收起连接" : "展开连接"}
+                  aria-expanded={open}
+                  data-testid="db-conn-toggle"
+                  onClick={() => toggleConnExpand(conn.id)}
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:text-ink"
+                >
+                  <UiIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} size={13} />
+                </button>
+                <button
+                  type="button"
+                  data-testid="db-connection-name"
+                  title={connectionTarget(conn)}
+                  onClick={() => toggleConnExpand(conn.id)}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                >
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: conn.color || "var(--color-accent)" }}
+                  />
+                  <span className="truncate text-[12px] text-ink">{conn.name}</span>
+                  {conn.readOnly && (
+                    <span
+                      title="只读连接"
+                      className="shrink-0 rounded border border-line px-1 text-[9px] leading-[14px] text-muted"
+                    >
+                      只读
+                    </span>
+                  )}
+                  {conn.passwordRequired && (
+                    <span
+                      data-testid="db-needs-password"
+                      title="从本机工具导入，密码需重新填写"
+                      className="shrink-0 rounded border border-amber-500/50 px-1 text-[9px] leading-[14px] text-amber-400"
+                    >
+                      需填写密码
+                    </span>
+                  )}
+                </button>
+                {connected && (
+                  <span
+                    title="连接池已打开"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"
+                  />
+                )}
+                <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                  <button
+                    type="button"
+                    aria-label={`测试连接 ${conn.name}`}
+                    title="测试连接"
+                    data-testid="db-test-connection"
+                    disabled={testingId === conn.id}
+                    onClick={() => void handleTest(conn)}
+                    className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink disabled:opacity-40"
+                  >
+                    <UiIcon
+                      icon={TestTube01Icon}
+                      size={13}
+                      className={testingId === conn.id ? "animate-pulse" : ""}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`编辑连接 ${conn.name}`}
+                    title="编辑连接"
+                    data-testid="db-edit-connection"
+                    onClick={() => setEditing(conn)}
+                    className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
+                  >
+                    <UiIcon icon={Edit02Icon} size={13} />
+                  </button>
+                  {connected && (
+                    <button
+                      type="button"
+                      aria-label={`断开连接 ${conn.name}`}
+                      title="断开并释放连接池"
+                      data-testid="db-disconnect-connection"
+                      onClick={() => {
+                        void disconnectConnection(conn.id).then(() =>
+                          setNotice({ kind: "info", text: `已断开 ${conn.name}，连接池已释放` }),
+                        );
+                      }}
+                      className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
+                    >
+                      <UiIcon icon={Refresh01Icon} size={12} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`删除连接 ${conn.name}`}
+                    title="删除连接"
+                    data-testid="db-delete-connection"
+                    onClick={() => setPendingDelete(conn)}
+                    className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-red-500/20 hover:text-red-400"
+                  >
+                    <UiIcon icon={Delete02Icon} size={13} />
+                  </button>
+                </div>
+              </div>
+
+              {open && (
+                <div className="mt-0.5 ml-5 border-l border-line pl-2" data-testid="db-databases">
+                  <div className="flex items-center gap-1.5 py-1 pl-1 text-[10px] text-muted/80">
+                    <span>{kindShort(conn.kind)}</span>
+                    <span className="truncate">{connectionTarget(conn)}</span>
+                  </div>
+                  {dbState?.status === "loading" && (
+                    <div className="px-2 py-1 text-[11px] text-muted">正在读取数据库…</div>
+                  )}
+                  {dbState?.status === "error" && (
+                    <div className="px-2 py-1 text-[11px] break-all text-red-400">
+                      {dbState.error}
+                      <button
+                        type="button"
+                        onClick={() => void loadDatabases(conn.id, true)}
+                        className="ml-1 underline hover:text-red-300"
+                      >
+                        重试
+                      </button>
+                    </div>
+                  )}
+                  {dbState?.status === "ok" &&
+                    dbState.data.map((db) => (
+                      <div
+                        key={db}
+                        data-testid="db-database-row"
+                        className="flex items-center gap-1.5 rounded px-2 py-1 text-[12px] text-ink hover:bg-panel-2/70"
+                      >
+                        <UiIcon icon={Database01Icon} size={13} className="text-muted/70" />
+                        <span className="truncate">{db}</span>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="border-t border-line px-3 py-2 text-[10px] leading-relaxed text-muted/70">
+        连接池仅在打开连接时创建，空闲 5 分钟自动释放。
+      </div>
+
+      {creating && <ConnectionForm connection={null} onClose={() => setCreating(false)} />}
+      {editing && <ConnectionForm connection={editing} onClose={() => setEditing(null)} />}
+
+      {pendingDelete && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/45"
+          onMouseDown={() => setPendingDelete(null)}
+          data-testid="db-delete-modal"
+        >
+          <div
+            className="w-[380px] rounded-lg border border-line bg-panel-2 p-4 shadow-2xl"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <p className="text-[13px] font-medium text-ink">删除连接「{pendingDelete.name}」？</p>
+            <p className="mt-1.5 text-[12px] leading-relaxed text-muted">
+              将移除连接配置及其保存在 Windows 凭据管理器中的密码，不会影响数据库本身和已导入工具的配置。
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDelete(null)}
+                className="rounded border border-line px-3 py-1 text-[12px] text-muted hover:bg-panel hover:text-ink"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                data-testid="db-confirm-delete"
+                onClick={() => {
+                  const target = pendingDelete;
+                  setPendingDelete(null);
+                  void deleteConnection(target.id)
+                    .then(() => setNotice({ kind: "info", text: `已删除连接 ${target.name}` }))
+                    .catch((err) => setNotice({ kind: "error", text: formatError(err) }));
+                }}
+                className="rounded bg-red-500 px-3 py-1 text-[12px] font-medium text-white hover:bg-red-400"
+              >
+                删除
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

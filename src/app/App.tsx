@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useEffect,
   useRef,
   useState,
@@ -43,6 +45,9 @@ import { useSearch, type ContentSearchPayload } from "../stores/search";
 import { initTerminalEvents, useTerminals } from "../stores/terminal";
 import { useGit } from "../stores/git";
 import { useWorkspace, type FsChange } from "../stores/workspace";
+
+// Database UI lives in its own chunks, loaded only when the user opens the database panel.
+const DbSidebar = lazy(() => import("../components/db/DbSidebar"));
 
 interface FsChangePayload {
   changes: FsChange[];
@@ -446,6 +451,16 @@ export default function App() {
                     <GitSidebar />
                   ) : sidebarMode === "search" ? (
                     <SearchPanel />
+                  ) : sidebarMode === "db" ? (
+                    <Suspense
+                      fallback={
+                        <div className="flex h-full items-center justify-center text-[12px] text-muted">
+                          正在加载数据库…
+                        </div>
+                      }
+                    >
+                      <DbSidebar />
+                    </Suspense>
                   ) : (
                     <Sidebar />
                   )}
