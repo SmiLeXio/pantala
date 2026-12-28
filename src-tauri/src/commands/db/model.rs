@@ -190,6 +190,7 @@ pub struct DbPageResult {
     pub rows: Vec<Vec<serde_json::Value>>,
     pub primary_keys: Vec<String>,
     pub elapsed_ms: u64,
+    pub has_more: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

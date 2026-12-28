@@ -447,7 +447,7 @@ function csvEscape(value: unknown): string {
 export function toCsv(columns: { name: string }[], rows: unknown[][]): string {
   const lines = [columns.map((c) => csvEscape(c.name)).join(",")];
   for (const row of rows) lines.push(row.map(csvEscape).join(","));
-  return "\uFEFF" + lines.join("\r\n") + "\r\n";
+  return lines.join("\n") + "\n";
 }
 
 export function toJson(columns: { name: string }[], rows: unknown[][]): string {

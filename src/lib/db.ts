@@ -102,6 +102,7 @@ export interface DbPageResult {
   rows: unknown[][];
   primaryKeys: string[];
   elapsedMs: number;
+  hasMore: boolean;
 }
 
 export interface QueryHistoryEntry {

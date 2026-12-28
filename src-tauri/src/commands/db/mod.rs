@@ -224,6 +224,37 @@ pub async fn db_list_indexes(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn db_table_data(
+    state: State<'_, DbState>,
+    session_id: String,
+    schema: String,
+    table: String,
+    limit: usize,
+    offset: usize,
+    order_by: Option<String>,
+    order_dir: Option<String>,
+    filter_column: Option<String>,
+    filter_value: Option<String>,
+) -> Result<DbPageResult, AppError> {
+    let session = state.get(&session_id)?;
+    session
+        .pool
+        .table_data(
+            session.database.as_deref(),
+            &schema,
+            &table,
+            limit,
+            offset,
+            order_by.as_deref(),
+            order_dir.as_deref(),
+            filter_column.as_deref(),
+            filter_value.as_deref(),
+        )
+        .await
+}
+
+#[tauri::command]
 pub async fn db_history_load(app: tauri::AppHandle) -> Result<Vec<QueryHistoryEntry>, AppError> {
     config::load_history(&app)
 }

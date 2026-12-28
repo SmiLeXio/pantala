@@ -39,12 +39,14 @@ function TableRow({
   database,
   table,
   query,
+  onOpenData,
   onOpenStructure,
 }: {
   connId: string;
   database: string;
   table: DbTableInfo;
   query: string;
+  onOpenData: (t: DbTableInfo) => void;
   onOpenStructure: (t: DbTableInfo) => void;
 }) {
   const expandedMap = useDbStore((s) => s.expanded);
@@ -73,7 +75,7 @@ function TableRow({
     <div data-testid="db-table-item">
       <div
         className="group flex items-center gap-1 rounded px-1 py-1 hover:bg-panel-2/70"
-        onDoubleClick={() => onOpenStructure(table)}
+        onDoubleClick={() => onOpenData(table)}
       >
         <button
           type="button"
@@ -111,6 +113,19 @@ function TableRow({
               : `~${table.estimatedRows} 行`
             : ""}
         </span>
+        <button
+          type="button"
+          aria-label={`查看表数据 ${table.name}`}
+          title="查看表数据（双击行）"
+          data-testid="db-open-data"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenData(table);
+          }}
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted opacity-0 transition-opacity group-hover:opacity-100 hover:bg-panel hover:text-ink"
+        >
+          <UiIcon icon={Table01Icon} size={12} />
+        </button>
         <button
           type="button"
           aria-label={`查看表结构 ${table.name}`}
@@ -181,11 +196,13 @@ function DatabaseNode({
   connId,
   database,
   query,
+  onOpenData,
   onOpenStructure,
 }: {
   connId: string;
   database: string;
   query: string;
+  onOpenData: (database: string, table: DbTableInfo) => void;
   onOpenStructure: (database: string, table: DbTableInfo) => void;
 }) {
   const expandedMap = useDbStore((s) => s.expanded);
@@ -269,6 +286,7 @@ function DatabaseNode({
               database={database}
               table={table}
               query={query}
+              onOpenData={(t) => onOpenData(database, t)}
               onOpenStructure={(t) => onOpenStructure(database, t)}
             />
           ))}
@@ -398,7 +416,11 @@ export default function DbSidebar() {
     openStructureTab(connId, database, table.schema, table.name);
   };
 
-  void openDataTab;
+  const handleOpenData = (connId: string, database: string, table: DbTableInfo) => {
+    void openDataTab(connId, database, table.schema, table.name).catch((err) =>
+      setNotice({ kind: "error", text: formatError(err) }),
+    );
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="db-sidebar">
@@ -640,6 +662,7 @@ export default function DbSidebar() {
                         connId={conn.id}
                         database={db}
                         query={query}
+                        onOpenData={(database, table) => handleOpenData(conn.id, database, table)}
                         onOpenStructure={(database, table) =>
                           handleOpenStructure(conn.id, database, table)
                         }

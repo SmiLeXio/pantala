@@ -5,9 +5,10 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::{Connection};
 
-use super::model::{DbConnection, DbKind, DbResult};
+use super::model::{DbConnection, DbKind, DbPageResult, DbResult};
 use crate::commands::error::AppError;
 
+pub mod convert;
 pub mod mysql;
 pub mod postgres;
 pub mod sqlite;
@@ -103,6 +104,33 @@ impl DbPool {
             }
             DbPool::Postgres(pool) => postgres::list_indexes(pool, schema, table).await,
             DbPool::Sqlite(pool) => sqlite::list_indexes(pool, schema, table).await,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn table_data(
+        &self,
+        database: Option<&str>,
+        schema: &str,
+        table: &str,
+        limit: usize,
+        offset: usize,
+        order_by: Option<&str>,
+        order_dir: Option<&str>,
+        filter_column: Option<&str>,
+        filter_value: Option<&str>,
+    ) -> DbResult<DbPageResult> {
+        match self {
+            DbPool::MySql(pool) => {
+                let db = database.ok_or_else(|| AppError::new("DB.NO_DATABASE", "请先选择数据库"))?;
+                mysql::table_data(pool, db, table, limit, offset, order_by, order_dir, filter_column, filter_value).await
+            }
+            DbPool::Postgres(pool) => {
+                postgres::table_data(pool, schema, table, limit, offset, order_by, order_dir, filter_column, filter_value).await
+            }
+            DbPool::Sqlite(pool) => {
+                sqlite::table_data(pool, schema, table, limit, offset, order_by, order_dir, filter_column, filter_value).await
+            }
         }
     }
 }

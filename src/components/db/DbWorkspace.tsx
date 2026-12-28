@@ -7,6 +7,7 @@ import {
 import { UiIcon } from "../icons";
 import { useDbStore, type DbTab } from "../../stores/db";
 import { DbKindBadge } from "./DbKindBadge";
+import { TableDataView } from "./TableDataView";
 import { TableStructureView } from "./TableStructureView";
 
 function tabTitle(tab: DbTab): string {
@@ -123,11 +124,7 @@ export default function DbWorkspace() {
             table={active.table}
           />
         )}
-        {active?.kind === "data" && (
-          <div className="flex h-full items-center justify-center text-[12px] text-muted">
-            数据页将在 D2 阶段提供
-          </div>
-        )}
+        {active?.kind === "data" && <TableDataView tab={active} />}
         {active?.kind === "sql" && (
           <div className="flex h-full items-center justify-center text-[12px] text-muted">
             SQL 编辑器将在 D3 阶段提供

@@ -131,3 +131,170 @@ pub async fn list_indexes(
     }
     Ok(out)
 }
+
+use serde_json::Value;
+use sqlx::sqlite::SqliteRow;
+use sqlx::{Column, Executor, TypeInfo, ValueRef};
+
+use super::super::model::{DbPageResult, QueryColumn};
+use super::convert::{blob_json, escape_like, int_json};
+
+fn sqlite_value(row: &SqliteRow, idx: usize) -> Result<Value, crate::commands::error::AppError> {
+    let raw = row.try_get_raw(idx).map_err(|e| error("读取查询结果", e))?;
+    if raw.is_null() {
+        return Ok(Value::Null);
+    }
+    let kind = raw.type_info().name().to_uppercase();
+    let value = match kind.as_str() {
+        "INTEGER" => match row.try_get::<i64, _>(idx) {
+            Ok(v) => int_json(v),
+            Err(_) => match row.try_get::<f64, _>(idx) {
+                Ok(v) if v.is_finite() => serde_json::json!(v),
+                _ => Value::Null,
+            },
+        },
+        "REAL" | "FLOAT" | "DOUBLE" | "NUMERIC" => match row.try_get::<f64, _>(idx) {
+            Ok(v) if v.is_finite() => serde_json::json!(v),
+            _ => match row.try_get::<i64, _>(idx) {
+                Ok(v) => int_json(v),
+                Err(_) => match row.try_get::<String, _>(idx) {
+                    Ok(s) => Value::String(s),
+                    Err(_) => Value::Null,
+                },
+            },
+        },
+        "TEXT" => match row.try_get::<String, _>(idx) {
+            Ok(s) => Value::String(s),
+            Err(_) => match row.try_get::<Vec<u8>, _>(idx) {
+                Ok(bytes) => blob_json(&bytes),
+                Err(_) => Value::Null,
+            },
+        },
+        "BLOB" => match row.try_get::<Vec<u8>, _>(idx) {
+            Ok(bytes) => blob_json(&bytes),
+            Err(_) => Value::Null,
+        },
+        "NULL" => Value::Null,
+        _ => {
+            if let Ok(s) = row.try_get::<String, _>(idx) {
+                Value::String(s)
+            } else if let Ok(v) = row.try_get::<i64, _>(idx) {
+                int_json(v)
+            } else if let Ok(v) = row.try_get::<f64, _>(idx) {
+                if v.is_finite() {
+                    serde_json::json!(v)
+                } else {
+                    Value::String(v.to_string())
+                }
+            } else if let Ok(bytes) = row.try_get::<Vec<u8>, _>(idx) {
+                blob_json(&bytes)
+            } else {
+                Value::Null
+            }
+        }
+    };
+    Ok(value)
+}
+
+pub fn row_to_json(row: &SqliteRow) -> Result<Vec<Value>, crate::commands::error::AppError> {
+    (0..row.len()).map(|i| sqlite_value(row, i)).collect()
+}
+
+pub async fn describe_columns(
+    pool: &SqlitePool,
+    sql: &str,
+) -> Result<Vec<QueryColumn>, sqlx::Error> {
+    let described = pool.describe(sql).await?;
+    Ok(described
+        .columns
+        .iter()
+        .map(|c| QueryColumn {
+            name: c.name().to_string(),
+            type_name: c.type_info().name().to_string(),
+        })
+        .collect())
+}
+
+pub fn columns_from_row(row: &SqliteRow) -> Vec<QueryColumn> {
+    row.columns()
+        .iter()
+        .map(|c| QueryColumn {
+            name: c.name().to_string(),
+            type_name: c.type_info().name().to_string(),
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn table_data(
+    pool: &SqlitePool,
+    schema: &str,
+    table: &str,
+    limit: usize,
+    offset: usize,
+    order_by: Option<&str>,
+    order_dir: Option<&str>,
+    filter_column: Option<&str>,
+    filter_value: Option<&str>,
+) -> DbResult<DbPageResult> {
+    let started = std::time::Instant::now();
+    let limit = limit.clamp(1, 5000);
+    let qualified = if schema.trim().is_empty() || schema == "main" {
+        quote_ident(table)
+    } else {
+        format!("{}.{}", quote_ident(schema), quote_ident(table))
+    };
+    let mut sql = format!("SELECT * FROM {}", qualified);
+    let mut binds: Vec<String> = Vec::new();
+    if let (Some(col), Some(value)) = (filter_column, filter_value) {
+        if !col.trim().is_empty() {
+            sql.push_str(&format!(
+                " WHERE CAST({} AS TEXT) LIKE ? ESCAPE '\\'",
+                quote_ident(col)
+            ));
+            binds.push(escape_like(value));
+        }
+    }
+    if let Some(col) = order_by.filter(|c| !c.trim().is_empty()) {
+        let dir = match order_dir.unwrap_or("asc").to_ascii_lowercase().as_str() {
+            "desc" => "DESC",
+            _ => "ASC",
+        };
+        sql.push_str(&format!(" ORDER BY {} {}", quote_ident(col), dir));
+    }
+    sql.push_str(" LIMIT ? OFFSET ?");
+    let mut query = sqlx::query(&sql);
+    for bind in &binds {
+        query = query.bind(bind);
+    }
+    query = query.bind((limit + 1) as i64).bind(offset as i64);
+    let rows = query
+        .fetch_all(pool)
+        .await
+        .map_err(|e| error("读取表数据", e))?;
+    let has_more = rows.len() > limit;
+    let columns = if let Some(first) = rows.first() {
+        columns_from_row(first)
+    } else {
+        describe_columns(pool, &sql)
+            .await
+            .unwrap_or_default()
+    };
+    let mut out_rows = Vec::with_capacity(rows.len().min(limit));
+    for row in rows.iter().take(limit) {
+        out_rows.push(row_to_json(row)?);
+    }
+    let columns_meta = list_columns(pool, schema, table).await.unwrap_or_default();
+    let primary_keys = columns_meta
+        .into_iter()
+        .filter(|c| c.primary_key)
+        .map(|c| c.name)
+        .collect();
+    Ok(DbPageResult {
+        columns,
+        rows: out_rows,
+        primary_keys,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        has_more,
+    })
+}

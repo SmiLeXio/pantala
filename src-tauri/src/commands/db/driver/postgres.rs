@@ -201,3 +201,196 @@ mod tests {
         );
     }
 }
+
+use bigdecimal::BigDecimal;
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use serde_json::Value;
+use sqlx::postgres::PgRow;
+use sqlx::{Column, Executor, TypeInfo, ValueRef};
+
+use super::super::model::{DbPageResult, QueryColumn};
+use super::convert::{blob_json, escape_like, int_json};
+
+fn pg_value(row: &PgRow, idx: usize) -> Result<Value, crate::commands::error::AppError> {
+    let raw = row.try_get_raw(idx).map_err(|e| err("读取查询结果", e))?;
+    if raw.is_null() {
+        return Ok(Value::Null);
+    }
+    let name = raw.type_info().name().to_uppercase();
+    let value = match name.as_str() {
+        "BOOL" => row.try_get::<bool, _>(idx).map(Value::Bool).unwrap_or(Value::Null),
+        "INT2" => row
+            .try_get::<i16, _>(idx)
+            .map(|v| int_json(v as i64))
+            .unwrap_or(Value::Null),
+        "INT4" => row
+            .try_get::<i32, _>(idx)
+            .map(|v| int_json(v as i64))
+            .unwrap_or(Value::Null),
+        "INT8" => row
+            .try_get::<i64, _>(idx)
+            .map(int_json)
+            .unwrap_or(Value::Null),
+        "FLOAT4" => match row.try_get::<f32, _>(idx) {
+            Ok(v) if v.is_finite() => serde_json::json!(v),
+            Ok(v) => Value::String(v.to_string()),
+            Err(_) => Value::Null,
+        },
+        "FLOAT8" => match row.try_get::<f64, _>(idx) {
+            Ok(v) if v.is_finite() => serde_json::json!(v),
+            Ok(v) => Value::String(v.to_string()),
+            Err(_) => Value::Null,
+        },
+        "NUMERIC" => row
+            .try_get::<BigDecimal, _>(idx)
+            .map(|v| Value::String(v.to_string()))
+            .or_else(|_| row.try_get::<String, _>(idx).map(Value::String))
+            .unwrap_or(Value::Null),
+        "JSON" | "JSONB" => row.try_get::<Value, _>(idx).unwrap_or(Value::Null),
+        "UUID" => row
+            .try_get::<uuid::Uuid, _>(idx)
+            .map(|v| Value::String(v.to_string()))
+            .unwrap_or(Value::Null),
+        "DATE" => row
+            .try_get::<NaiveDate, _>(idx)
+            .map(|v| Value::String(v.to_string()))
+            .unwrap_or(Value::Null),
+        "TIME" => row
+            .try_get::<NaiveTime, _>(idx)
+            .map(|v| Value::String(v.to_string()))
+            .unwrap_or(Value::Null),
+        "TIMESTAMP" => row
+            .try_get::<NaiveDateTime, _>(idx)
+            .map(|v| Value::String(v.to_string()))
+            .unwrap_or(Value::Null),
+        "TIMESTAMPTZ" => row
+            .try_get::<DateTime<Utc>, _>(idx)
+            .map(|v| Value::String(v.to_rfc3339()))
+            .or_else(|_| row.try_get::<NaiveDateTime, _>(idx).map(|v| Value::String(v.to_string())))
+            .unwrap_or(Value::Null),
+        "BYTEA" => row
+            .try_get::<Vec<u8>, _>(idx)
+            .map(|b| blob_json(&b))
+            .unwrap_or(Value::Null),
+        "TEXT" | "VARCHAR" | "BPCHAR" | "CHAR" | "NAME" | "UNKNOWN" | "XML" | "CITEXT" => row
+            .try_get::<String, _>(idx)
+            .map(Value::String)
+            .unwrap_or(Value::Null),
+        _ => {
+            if let Ok(s) = row.try_get::<String, _>(idx) {
+                Value::String(s)
+            } else if let Ok(v) = row.try_get::<i64, _>(idx) {
+                int_json(v)
+            } else if let Ok(v) = row.try_get::<f64, _>(idx) {
+                if v.is_finite() {
+                    serde_json::json!(v)
+                } else {
+                    Value::String(v.to_string())
+                }
+            } else if let Ok(b) = row.try_get::<Vec<u8>, _>(idx) {
+                blob_json(&b)
+            } else {
+                Value::String(format!("<{}>", name))
+            }
+        }
+    };
+    Ok(value)
+}
+
+pub fn row_to_json(row: &PgRow) -> Result<Vec<Value>, crate::commands::error::AppError> {
+    (0..row.len()).map(|i| pg_value(row, i)).collect()
+}
+
+pub fn columns_from_row(row: &PgRow) -> Vec<QueryColumn> {
+    row.columns()
+        .iter()
+        .map(|c| QueryColumn {
+            name: c.name().to_string(),
+            type_name: c.type_info().name().to_string(),
+        })
+        .collect()
+}
+
+pub async fn describe_columns(pool: &PgPool, sql: &str) -> Result<Vec<QueryColumn>, sqlx::Error> {
+    let described = pool.describe(sql).await?;
+    Ok(described
+        .columns
+        .iter()
+        .map(|c| QueryColumn {
+            name: c.name().to_string(),
+            type_name: c.type_info().name().to_string(),
+        })
+        .collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn table_data(
+    pool: &PgPool,
+    schema: &str,
+    table: &str,
+    limit: usize,
+    offset: usize,
+    order_by: Option<&str>,
+    order_dir: Option<&str>,
+    filter_column: Option<&str>,
+    filter_value: Option<&str>,
+) -> DbResult<DbPageResult> {
+    let started = std::time::Instant::now();
+    let limit = limit.clamp(1, 5000);
+    let schema = if schema.trim().is_empty() { "public" } else { schema };
+    let qualified = format!("{}.{}", quote_ident(schema), quote_ident(table));
+    let mut sql = format!("SELECT * FROM {}", qualified);
+    let mut pattern: Option<String> = None;
+    let mut bind_idx = 1;
+    if let (Some(col), Some(value)) = (filter_column, filter_value) {
+        if !col.trim().is_empty() {
+            sql.push_str(&format!(
+                " WHERE CAST({} AS TEXT) ILIKE ${} ESCAPE '\\'",
+                quote_ident(col),
+                bind_idx
+            ));
+            bind_idx += 1;
+            pattern = Some(escape_like(value));
+        }
+    }
+    let _ = bind_idx;
+    if let Some(col) = order_by.filter(|c| !c.trim().is_empty()) {
+        let dir = match order_dir.unwrap_or("asc").to_ascii_lowercase().as_str() {
+            "desc" => "DESC",
+            _ => "ASC",
+        };
+        sql.push_str(&format!(" ORDER BY {} {}", quote_ident(col), dir));
+    }
+    sql.push_str(&format!(" LIMIT {} OFFSET {}", limit + 1, offset));
+    let mut query = sqlx::query(&sql);
+    if let Some(p) = &pattern {
+        query = query.bind(p);
+    }
+    let rows = query
+        .fetch_all(pool)
+        .await
+        .map_err(|e| err("读取表数据", e))?;
+    let has_more = rows.len() > limit;
+    let columns = if let Some(first) = rows.first() {
+        columns_from_row(first)
+    } else {
+        describe_columns(pool, &sql).await.unwrap_or_default()
+    };
+    let mut out_rows = Vec::with_capacity(rows.len().min(limit));
+    for row in rows.iter().take(limit) {
+        out_rows.push(row_to_json(row)?);
+    }
+    let columns_meta = list_columns(pool, schema, table).await.unwrap_or_default();
+    let primary_keys = columns_meta
+        .into_iter()
+        .filter(|c| c.primary_key)
+        .map(|c| c.name)
+        .collect();
+    Ok(DbPageResult {
+        columns,
+        rows: out_rows,
+        primary_keys,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        has_more,
+    })
+}
