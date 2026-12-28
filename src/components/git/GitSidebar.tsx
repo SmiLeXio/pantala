@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
   Alert02Icon,
   ArrowDownToLineIcon,
@@ -28,6 +28,7 @@ import {
 } from "@hugeicons/core-free-icons";
 
 import { UiIcon, type IconSvgElement } from "../icons";
+import { BranchCopyMenu } from "../BranchCopyMenu";
 import { activeRootOf } from "../../lib/project";
 import { gitChangeStats } from "../../lib/tauri";
 import { baseName, dirName, repoForPath, useGit, type ReviewScope } from "../../stores/git";
@@ -433,6 +434,13 @@ export function GitSidebar() {
   const [scope, setScope] = useState<ChangeScope>("all");
   const [commitMode, setCommitMode] = useState<CommitMode>("tracked");
   const [menu, setMenu] = useState<MenuKind>(null);
+  const [copyMenu, setCopyMenu] = useState<{ x: number; y: number } | null>(null);
+  const closeCopyMenu = useCallback(() => setCopyMenu(null), []);
+  const openCopyMenu = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setCopyMenu({ x: event.clientX, y: event.clientY });
+  };
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [pendingDiscard, setPendingDiscard] = useState<{ repo: string; paths: string[] } | null>(null);
@@ -476,6 +484,7 @@ export function GitSidebar() {
     setSelectedPath(null);
     setCollapsedGroups({});
     setMenu(null);
+    setCopyMenu(null);
     closeCommitDetail();
     clearNotice();
   }, [repo, closeCommitDetail, clearNotice]);
@@ -1165,8 +1174,9 @@ export function GitSidebar() {
                 <button
                   type="button"
                   aria-label="切换工作树"
-                title={`工作树：${repo}（点击切换工作树或分支）`}
+                title={`工作树：${repo}（点击切换工作树或分支，右键复制名称）`}
                 onClick={() => openBranchPanel(repo)}
+                onContextMenu={openCopyMenu}
                 className="flex min-w-0 max-w-[38%] shrink-0 items-center gap-1 rounded-md bg-panel-2 px-1.5 py-1 text-left hover:bg-line/60"
               >
                 <UiIcon
@@ -1182,8 +1192,9 @@ export function GitSidebar() {
               <button
                 type="button"
                 aria-label="切换分支"
-                title="切换分支（ctrl+点击或悬停查看上游）"
+                title="切换分支（点击切换，右键复制名称）"
                 onClick={() => openBranchPanel(repo)}
+                onContextMenu={openCopyMenu}
                 className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left hover:bg-panel-2"
               >
                 <UiIcon
@@ -1538,6 +1549,12 @@ export function GitSidebar() {
           </div>
         </div>
       )}
+      <BranchCopyMenu
+        anchor={copyMenu}
+        branchName={status?.branch ?? ""}
+        worktreeName={repo ? baseName(repo) : ""}
+        onClose={closeCopyMenu}
+      />
     </aside>
   );
 }

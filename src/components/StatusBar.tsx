@@ -1,5 +1,7 @@
+import { useCallback, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { EyeIcon, FileDiffIcon, FolderGit2Icon, GitBranchIcon } from "@hugeicons/core-free-icons";
 
+import { BranchCopyMenu } from "./BranchCopyMenu";
 import { UiIcon } from "./icons";
 import { languageLabel } from "../lib/languages";
 import { activeRootOf } from "../lib/project";
@@ -27,6 +29,8 @@ export function StatusBar() {
   const activeRepo = useGit((s) => s.activeRepo);
   const gitBusy = useGit((s) => s.busy);
 
+  const [copyMenu, setCopyMenu] = useState<{ x: number; y: number } | null>(null);
+  const closeCopyMenu = useCallback(() => setCopyMenu(null), []);
   const encoding = tab ? (ENCODING_LABELS[tab.encoding] ?? tab.encoding.toUpperCase()) : "";
   const eol = tab ? (tab.eol === "\r\n" ? "CRLF" : "LF") : "";
 
@@ -49,6 +53,15 @@ export function StatusBar() {
         ...repo.conflicted.map((c) => c.path),
       ]).size
     : 0;
+
+  const worktreeName = repo
+    ? (repoKey ?? repo.root ?? "").split(/[\\/]/).filter(Boolean).pop() ?? ""
+    : "";
+  const openCopyMenu = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setCopyMenu({ x: event.clientX, y: event.clientY });
+  };
 
   const openGit = () => {
     const ws = useWorkspace.getState();
@@ -77,6 +90,7 @@ export function StatusBar() {
   };
 
   return (
+    <>
     <footer className="flex h-6 shrink-0 items-center justify-between gap-4 border-t border-line bg-bg px-2.5 text-[11px] text-muted">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         {repo && (
@@ -85,8 +99,9 @@ export function StatusBar() {
               <button
                 type="button"
                 aria-label="当前工作树"
-                title={`工作树：${repoKey ?? repo.root}（点击切换工作树或分支）`}
+                title={`工作树：${repoKey ?? repo.root}（点击切换工作树或分支，右键复制名称）`}
                 onClick={openBranchPicker}
+                onContextMenu={openCopyMenu}
                 className="flex items-center gap-1 rounded-md bg-panel-2 px-1.5 py-0.5 text-ink hover:bg-line/60"
               >
                 <UiIcon
@@ -95,15 +110,14 @@ export function StatusBar() {
                   strokeWidth={1.7}
                   className="shrink-0 text-accent"
                 />
-                <span className="max-w-36 truncate">
-                  {(repoKey ?? repo.root ?? "").split(/[\\/]/).filter(Boolean).pop()}
-                </span>
+                <span className="max-w-36 truncate">{worktreeName}</span>
               </button>
               <button
                 type="button"
                 aria-label="当前分支"
-                title={`当前分支：${repo.branch}${repo.detached ? "（分离 HEAD）" : ""}`}
+                title={`当前分支：${repo.branch}${repo.detached ? "（分离 HEAD）" : ""}（右键复制名称）`}
                 onClick={openBranchPicker}
+                onContextMenu={openCopyMenu}
                 className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-panel-2 hover:text-ink"
               >
                 <UiIcon icon={GitBranchIcon} size={13} strokeWidth={1.7} className="shrink-0 text-muted" />
@@ -175,5 +189,12 @@ export function StatusBar() {
         )}
       </div>
     </footer>
+    <BranchCopyMenu
+      anchor={copyMenu}
+      branchName={repo?.branch ?? ""}
+      worktreeName={worktreeName}
+      onClose={closeCopyMenu}
+    />
+    </>
   );
 }
