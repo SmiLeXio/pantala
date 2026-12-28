@@ -22,9 +22,12 @@ import {
   gitStatus,
   gitUnstage,
   gitWorktreeAdd,
+  gitWorktreePrune,
+  gitWorktreeRemove,
   gitWorktrees,
   readFile,
   writeFileAtomic,
+  type AppError,
   type GitBranch,
   type GitChange,
   type GitCommit,
@@ -60,6 +63,10 @@ export interface GitNotice {
   kind: "info" | "error";
   text: string;
 }
+
+export type WorktreeRemoveOutcome =
+  | { ok: true; message: string }
+  | { ok: false; code: string; text: string };
 
 interface GitState {
   repos: Record<string, GitRepoStatus>;
@@ -110,6 +117,10 @@ interface GitState {
   loadWorktrees: (repo: string) => Promise<void>;
   /** Create a linked worktree; resolves with its absolute path, or null on failure. */
   createWorktree: (repo: string, name: string, base?: string | null) => Promise<string | null>;
+  /** Remove a listed linked worktree; `force` is only sent after explicit user confirmation. */
+  removeWorktree: (repo: string, path: string, force?: boolean) => Promise<WorktreeRemoveOutcome>;
+  /** Prune stale worktree records and refresh the worktree list. */
+  pruneWorktrees: (repo: string) => Promise<boolean>;
   stage: (repo: string, paths: string[]) => Promise<boolean>;
   unstage: (repo: string, paths: string[]) => Promise<boolean>;
   discard: (repo: string, paths: string[]) => Promise<boolean>;
@@ -429,6 +440,58 @@ export const useGit = create<GitState>((set, get) => {
       } catch (err) {
         setNotice(set, { kind: "error", text: formatError(err) });
         return null;
+      } finally {
+        set({ busy: null });
+      }
+    },
+
+    async removeWorktree(repo, path, force = false) {
+      set({ busy: force ? "强制移除工作树" : "移除工作树" });
+      try {
+        const msg = await gitWorktreeRemove(repo, path, force);
+        const repoPath = normPath(repo);
+        const removedRepo = repoPath === normPath(path) || repoPath.startsWith(`${normPath(path)}/`);
+        if (removedRepo) {
+          // The active repository directory itself was removed; the workspace
+          // closes that project and discovery re-selects a surviving repo.
+          set({ branches: [], branchesRepo: null, worktrees: [], worktreesRepo: null });
+        } else {
+          await Promise.all([
+            get().loadBranches(repo),
+            get().loadWorktrees(repo),
+            refreshRepo(repo),
+            get().refreshLog(repo),
+          ]);
+        }
+        setNotice(set, { kind: "info", text: msg });
+        return { ok: true, message: msg };
+      } catch (err) {
+        const appErr = err as Partial<AppError> | null;
+        const code = appErr && typeof appErr.code === "string" ? appErr.code : "";
+        const text = formatError(err);
+        if (code === "git.worktree_dirty") {
+          // The dialog turns this into the explicit force-removal prompt.
+          set({ notice: null });
+        } else {
+          setNotice(set, { kind: "error", text });
+        }
+        return { ok: false, code, text };
+      } finally {
+        set({ busy: null });
+      }
+    },
+
+    async pruneWorktrees(repo) {
+      set({ busy: "清理失效工作树" });
+      try {
+        const worktrees = await gitWorktreePrune(repo);
+        set({ worktrees, worktreesRepo: repo });
+        await Promise.all([get().loadBranches(repo), refreshRepo(repo)]);
+        setNotice(set, { kind: "info", text: "已清理失效工作树记录" });
+        return true;
+      } catch (err) {
+        setNotice(set, { kind: "error", text: formatError(err) });
+        return false;
       } finally {
         set({ busy: null });
       }

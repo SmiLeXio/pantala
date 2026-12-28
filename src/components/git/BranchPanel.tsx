@@ -22,6 +22,7 @@ import { fuzzyMatch } from "../../lib/fuzzy";
 import { useGit } from "../../stores/git";
 import type { GitBranch, GitWorktree } from "../../lib/tauri";
 import { useWorkspace } from "../../stores/workspace";
+import { useTerminals } from "../../stores/terminal";
 
 type CreateMode = { kind: "worktree"; base: string } | { kind: "branch" } | null;
 
@@ -46,12 +47,37 @@ interface PaletteItem {
   usedBy?: GitWorktree;
 }
 
+interface WorktreeMenuState {
+  x: number;
+  y: number;
+  wt: GitWorktree;
+  name: string;
+}
+
+interface PendingWorktreeRemove {
+  path: string;
+  name: string;
+  /** True when dirty working-tree changes or unsaved tabs need explicit force. */
+  requiresForce: boolean;
+  warning: string | null;
+  openRootCount: number;
+  openTabCount: number;
+  dirtyTabCount: number;
+  error: string | null;
+}
+
 function normPath(path: string): string {
   return path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
 function worktreeName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() || path;
+}
+
+function isSameOrInside(child: string, parent: string): boolean {
+  const c = normPath(child);
+  const p = normPath(parent);
+  return c === p || c.startsWith(`${p}/`);
 }
 
 function SectionHeader({ children }: { children: ReactNode }) {
@@ -86,6 +112,8 @@ export function BranchPanel() {
   const renameBranch = useGit((s) => s.renameBranch);
   const deleteBranch = useGit((s) => s.deleteBranch);
   const createWorktree = useGit((s) => s.createWorktree);
+  const removeWorktree = useGit((s) => s.removeWorktree);
+  const pruneWorktrees = useGit((s) => s.pruneWorktrees);
 
   const [filter, setFilter] = useState("");
   const [createMode, setCreateMode] = useState<CreateMode>(null);
@@ -93,6 +121,8 @@ export function BranchPanel() {
   const [renaming, setRenaming] = useState<{ oldName: string; value: string } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ name: string } | null>(null);
   const [pendingCheckout, setPendingCheckout] = useState<{ name: string } | null>(null);
+  const [wtMenu, setWtMenu] = useState<WorktreeMenuState | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<PendingWorktreeRemove | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -105,6 +135,8 @@ export function BranchPanel() {
     setRenaming(null);
     setPendingDelete(null);
     setPendingCheckout(null);
+    setWtMenu(null);
+    setPendingRemove(null);
     setLocalError(null);
     clearNotice();
     if (repo) {
@@ -119,7 +151,9 @@ export function BranchPanel() {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (pendingCheckout) setPendingCheckout(null);
+      if (wtMenu) setWtMenu(null);
+      else if (pendingRemove) setPendingRemove(null);
+      else if (pendingCheckout) setPendingCheckout(null);
       else if (pendingDelete) setPendingDelete(null);
       else if (renaming) setRenaming(null);
       else if (createMode) {
@@ -129,7 +163,44 @@ export function BranchPanel() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, createMode, pendingCheckout, pendingDelete, renaming, setBranchPanelOpen]);
+  }, [
+    open,
+    createMode,
+    wtMenu,
+    pendingRemove,
+    pendingCheckout,
+    pendingDelete,
+    renaming,
+    setBranchPanelOpen,
+  ]);
+
+  useEffect(() => {
+    if (!wtMenu) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (target && typeof target.closest === "function" && target.closest('[data-testid="worktree-menu"]')) {
+        return;
+      }
+      setWtMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setWtMenu(null);
+      }
+    };
+    const onClose = () => setWtMenu(null);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", onClose);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", onClose);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [wtMenu]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -231,6 +302,96 @@ export function BranchPanel() {
     if (!repo) return;
     const ok = await createBranch(repo, name);
     if (ok) setBranchPanelOpen(false);
+  };
+
+  const requestRemoveWorktree = (wt: GitWorktree, name?: string) => {
+    if (wt.main) return;
+    const ws = useWorkspace.getState();
+    const openRoots = ws.roots.filter((r) => isSameOrInside(r.path, wt.path));
+    const tabs = ws.tabs.filter((t) => isSameOrInside(t.path, wt.path));
+    const dirtyTabCount = tabs.filter((t) => t.dirty).length;
+    setWtMenu(null);
+    setLocalError(null);
+    setPendingRemove({
+      path: wt.path,
+      name: name ?? worktreeName(wt.path),
+      requiresForce: dirtyTabCount > 0,
+      warning:
+        dirtyTabCount > 0
+          ? `该目录在 Pantala 中还有 ${dirtyTabCount} 个未保存的标签页，强制移除工作树会丢失这些未保存的编辑。`
+          : null,
+      openRootCount: openRoots.length,
+      openTabCount: tabs.length,
+      dirtyTabCount,
+      error: null,
+    });
+  };
+
+  const closeTerminalsForPath = async (path: string) => {
+    const tabs = useTerminals.getState().tabs.filter((tab) => isSameOrInside(tab.cwd, path));
+    for (const tab of tabs) {
+      await useTerminals.getState().closeTab(tab.id);
+    }
+  };
+
+  const closeWorkspaceForPath = async (path: string) => {
+    let closedTabs = 0;
+    let closedRoots = 0;
+    for (const tab of useWorkspace
+      .getState()
+      .tabs.filter((t) => isSameOrInside(t.path, path))) {
+      useWorkspace.getState().closeTab(tab.id);
+      closedTabs += 1;
+    }
+    const roots = useWorkspace
+      .getState()
+      .roots.filter((r) => isSameOrInside(r.path, path));
+    for (const root of roots) {
+      await useWorkspace.getState().removeRoot(root.path);
+      closedRoots += 1;
+    }
+    return { closedTabs, closedRoots };
+  };
+
+  const attemptRemoveWorktree = async (force: boolean) => {
+    if (!repo || !pendingRemove) return;
+    const target = pendingRemove;
+    if (!force && target.dirtyTabCount > 0) {
+      setPendingRemove({
+        ...target,
+        requiresForce: true,
+        warning: `该目录在 Pantala 中还有 ${target.dirtyTabCount} 个未保存的标签页，强制移除工作树会丢失这些未保存的编辑。`,
+        error: null,
+      });
+      return;
+    }
+    await closeTerminalsForPath(target.path);
+    const result = await removeWorktree(repo, target.path, force);
+    if (!result.ok) {
+      if (result.code === "git.worktree_dirty") {
+        setPendingRemove({
+          ...target,
+          requiresForce: true,
+          warning:
+            result.text || "强制移除会永久丢失该工作树中未提交的改动。",
+          error: null,
+        });
+        return;
+      }
+      setPendingRemove({ ...target, error: result.text });
+      return;
+    }
+    const closed = await closeWorkspaceForPath(target.path);
+    setPendingRemove(null);
+    setWtMenu(null);
+    const parts: string[] = [];
+    if (closed.closedRoots > 0) parts.push(`${closed.closedRoots} 个项目`);
+    if (closed.closedTabs > 0) parts.push(`${closed.closedTabs} 个标签页`);
+    const suffix = parts.length > 0 ? `，并关闭了 ${parts.join("、")}` : "";
+    useWorkspace.getState().setStatus({
+      kind: "info",
+      text: `${result.message}${suffix}`,
+    });
   };
 
   // -----------------------------------------------------------------------
@@ -432,6 +593,7 @@ export function BranchPanel() {
   const currentWorktree =
     worktreesReady.find((wt) => wt.current) ?? worktreesReady[0] ?? null;
   const currentWorktreeLabel = currentWorktree ? worktreeName(currentWorktree.path) : repoName;
+  const prunableCount = worktreesReady.filter((wt) => wt.prunable).length;
 
   const createItems = flatItems.filter((item) => item.section === "create");
   const worktreeItems = flatItems.filter((item) => item.section === "worktree");
@@ -626,9 +788,27 @@ export function BranchPanel() {
 
           {(!loadedWorktrees || worktreeItems.length > 0) && (
             <div>
-              <SectionHeader>
-                工作树{loadedWorktrees ? ` (${worktreeItems.length})` : ""}
-              </SectionHeader>
+              <div className="flex items-center justify-between gap-2 pr-1">
+                <SectionHeader>
+                  工作树{loadedWorktrees ? ` (${worktreeItems.length})` : ""}
+                </SectionHeader>
+                {loadedWorktrees && prunableCount > 0 && (
+                  <button
+                    type="button"
+                    data-testid="worktree-prune"
+                    disabled={!!busy}
+                    aria-label="清理失效工作树记录"
+                    title="清理目录已不存在的失效工作树记录"
+                    onClick={() => {
+                      setLocalError(null);
+                      void pruneWorktrees(repo);
+                    }}
+                    className="rounded px-1.5 py-0.5 text-[10.5px] text-accent-2 hover:bg-ink/5 disabled:opacity-50"
+                  >
+                    清理失效 ({prunableCount})
+                  </button>
+                )}
+              </div>
               {!loadedWorktrees ? (
                 <p className="px-2 py-2 text-[12px] text-muted">正在加载工作树…</p>
               ) : (
@@ -640,40 +820,72 @@ export function BranchPanel() {
                   const branchText =
                     wt.branch ?? (wt.detached ? "分离 HEAD" : wt.bare ? "裸仓库" : "未知");
                   return (
-                    <button
+                    <div
                       key={item.key}
-                      type="button"
-                      data-testid="worktree-item"
                       data-palette-index={index}
-                      aria-label={wt.current ? `当前工作树 ${name}` : `切换到工作树 ${name}`}
-                      title={wt.path}
-                      onMouseEnter={() => setSelectedIndex(index)}
-                      onClick={() => void runItem(item)}
-                      className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${rowTone(index)}`}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        if (wt.main) return;
+                        e.stopPropagation();
+                        setWtMenu({
+                          x: Math.max(8, Math.min(e.clientX, window.innerWidth - 184)),
+                          y: Math.max(8, Math.min(e.clientY, window.innerHeight - 48)),
+                          wt,
+                          name,
+                        });
+                        setLocalError(null);
+                      }}
+                      className={`group flex items-start gap-1 rounded-md transition-colors ${rowTone(index)}`}
                     >
-                      <UiIcon
-                        icon={wt.current ? CheckIcon : FolderGit2Icon}
-                        size={15}
-                        strokeWidth={1.7}
-                        className={`mt-0.5 shrink-0 ${wt.current ? "text-accent" : "text-muted"}`}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span
-                          className={`block truncate text-[13px] ${
-                            wt.current || isSelected ? "font-medium text-ink" : "text-ink"
-                          }`}
+                      <button
+                        type="button"
+                        data-testid="worktree-item"
+                        aria-label={wt.current ? `当前工作树 ${name}` : `切换到工作树 ${name}`}
+                        title={wt.path}
+                        onMouseEnter={() => setSelectedIndex(index)}
+                        onClick={() => void runItem(item)}
+                        className="flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left"
+                      >
+                        <UiIcon
+                          icon={wt.current ? CheckIcon : FolderGit2Icon}
+                          size={15}
+                          strokeWidth={1.7}
+                          className={`mt-0.5 shrink-0 ${wt.current ? "text-accent" : "text-muted"}`}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className={`block truncate text-[13px] ${
+                              wt.current || isSelected ? "font-medium text-ink" : "text-ink"
+                            }`}
+                          >
+                            {name}
+                          </span>
+                          <span className="block truncate text-[11px] text-muted">
+                            {branchText}
+                            {" · "}
+                            {wt.head || "—"}
+                            {" · "}
+                            {wt.path}
+                          </span>
+                        </span>
+                      </button>
+                      {!wt.main && (
+                        <button
+                          type="button"
+                          data-testid="worktree-remove"
+                          aria-label={`移除工作树 ${name}`}
+                          title="移除工作树"
+                          onMouseEnter={() => setSelectedIndex(index)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            requestRemoveWorktree(wt, name);
+                          }}
+                          className="mr-1 mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded text-red-400 opacity-0 hover:bg-panel hover:text-red-300 focus-visible:opacity-100 group-hover:opacity-100"
                         >
-                          {name}
-                        </span>
-                        <span className="block truncate text-[11px] text-muted">
-                          {branchText}
-                          {" · "}
-                          {wt.head || "—"}
-                          {" · "}
-                          {wt.path}
-                        </span>
-                      </span>
-                    </button>
+                          <UiIcon icon={Delete02Icon} size={14} strokeWidth={1.6} />
+                        </button>
+                      )}
+                    </div>
                   );
                 })
               )}
@@ -975,6 +1187,137 @@ export function BranchPanel() {
               >
                 携带改动切换
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {wtMenu && (
+        <div
+          role="menu"
+          aria-label="工作树菜单"
+          data-testid="worktree-menu"
+          onMouseDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+          style={{ left: wtMenu.x, top: wtMenu.y }}
+          className="fixed z-[85] w-44 overflow-hidden rounded-lg border border-line bg-panel-2 p-1 shadow-2xl"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="worktree-menu-remove"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => requestRemoveWorktree(wtMenu.wt, wtMenu.name)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-red-400 hover:bg-red-500/10"
+          >
+            <UiIcon icon={Delete02Icon} size={14} strokeWidth={1.6} />
+            <span>移除工作树</span>
+          </button>
+        </div>
+      )}
+
+      {pendingRemove && (
+        <div
+          data-testid="remove-worktree-dialog"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50"
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            if (!busy) setPendingRemove(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="移除工作树"
+            className="w-[22rem] rounded-lg border border-line bg-panel-2 p-4 shadow-xl"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <p className="text-sm font-medium text-ink">移除工作树</p>
+            <div className="mt-2 space-y-1 text-xs">
+              <p className="text-muted">
+                名称：
+                <span data-testid="remove-worktree-name" className="text-ink">
+                  {pendingRemove.name}
+                </span>
+              </p>
+              <p className="break-all text-muted">
+                路径：
+                <span data-testid="remove-worktree-path" className="text-ink">
+                  {pendingRemove.path}
+                </span>
+              </p>
+            </div>
+            {pendingRemove.requiresForce ? (
+              <div
+                data-testid="remove-worktree-warning"
+                className="mt-3 rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-2 text-xs leading-relaxed text-red-400"
+              >
+                <p className="font-medium">该工作树有未提交的改动或未保存的编辑</p>
+                <p className="mt-1">
+                  {pendingRemove.warning ?? "强制移除会永久丢失这些未提交的改动。"}
+                </p>
+              </div>
+            ) : (
+              <p className="mt-3 text-xs leading-relaxed text-muted">
+                确定移除该工作树吗？对应的目录会从磁盘上删除，已检出的分支会保留。
+              </p>
+            )}
+            {(pendingRemove.openRootCount > 0 || pendingRemove.openTabCount > 0) && (
+              <p
+                data-testid="remove-worktree-open-note"
+                className="mt-2 rounded-md border border-line bg-panel px-2.5 py-2 text-[11px] leading-relaxed text-muted"
+              >
+                该目录当前在 Pantala 中打开
+                {pendingRemove.openRootCount > 0 || pendingRemove.openTabCount > 0
+                  ? `（${[
+                      pendingRemove.openRootCount > 0
+                        ? `${pendingRemove.openRootCount} 个项目`
+                        : "",
+                      pendingRemove.openTabCount > 0
+                        ? `${pendingRemove.openTabCount} 个标签页`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join("、")}）`
+                  : ""}
+                ，移除后将自动关闭。
+              </p>
+            )}
+            {pendingRemove.error && (
+              <p data-testid="remove-worktree-error" className="mt-2 text-xs text-red-400">
+                {pendingRemove.error}
+              </p>
+            )}
+            <div className="mt-4 flex justify-end gap-2 text-[12px]">
+              <button
+                type="button"
+                disabled={!!busy}
+                onClick={() => setPendingRemove(null)}
+                className="rounded border border-line px-3 py-1 text-muted hover:bg-panel hover:text-ink disabled:opacity-60"
+              >
+                取消
+              </button>
+              {pendingRemove.requiresForce ? (
+                <button
+                  type="button"
+                  data-testid="worktree-force-remove"
+                  disabled={!!busy}
+                  onClick={() => void attemptRemoveWorktree(true)}
+                  className="rounded border border-red-500/50 px-3 py-1 text-red-400 hover:bg-red-500/10 disabled:opacity-60"
+                >
+                  强制移除
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="worktree-confirm-remove"
+                  disabled={!!busy}
+                  onClick={() => void attemptRemoveWorktree(false)}
+                  className="rounded bg-red-500 px-3 py-1 font-medium text-white hover:bg-red-400 disabled:opacity-60"
+                >
+                  移除工作树
+                </button>
+              )}
             </div>
           </div>
         </div>

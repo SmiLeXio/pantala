@@ -738,6 +738,146 @@ pub async fn git_worktrees(repo: String) -> Result<Vec<GitWorktree>, AppError> {
     Ok(parse_worktrees(&out.stdout, &repo))
 }
 
+fn worktree_error(code: &str, message: impl Into<String>, detail: Option<String>) -> AppError {
+    AppError {
+        code: code.to_string(),
+        message: message.into(),
+        detail: detail.map(|d| truncate_detail(&d)),
+    }
+}
+
+fn find_listed_worktree<'a>(list: &'a [GitWorktree], path: &str) -> Option<&'a GitWorktree> {
+    let target = canonical_or_norm(path);
+    list.iter().find(|w| canonical_or_norm(&w.path) == target)
+}
+
+/// Remove a linked worktree that is registered for the repository containing
+/// `repo`. Refuses to touch the main worktree, worktrees outside the current
+/// repository's list, locked worktrees, and dirty worktrees unless `force` is
+/// set. A dirty worktree without `force` returns the `git.worktree_dirty` error
+/// code so the frontend can offer an explicit force-removal confirmation.
+#[tauri::command]
+pub async fn git_worktree_remove(
+    repo: String,
+    path: String,
+    force: Option<bool>,
+) -> Result<String, AppError> {
+    let force = force.unwrap_or(false);
+    let trimmed_path = path.trim();
+    if trimmed_path.is_empty() {
+        return Err(worktree_error(
+            "git.worktree_not_allowed",
+            "只能移除当前仓库工作树列表中的链接工作树",
+            None,
+        ));
+    }
+
+    let list_out = git_ok(&repo, &["worktree", "list", "--porcelain"], "读取工作树")?;
+    let existing = parse_worktrees(&list_out.stdout, &repo);
+    let cwd = existing
+        .first()
+        .map(|w| w.path.clone())
+        .unwrap_or_else(|| repo.clone());
+    let Some(wt) = find_listed_worktree(&existing, trimmed_path) else {
+        return Err(worktree_error(
+            "git.worktree_not_allowed",
+            "只能移除当前仓库工作树列表中的链接工作树",
+            None,
+        ));
+    };
+    let target = wt.path.clone();
+    let name = Path::new(&target)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| target.clone());
+
+    if wt.main {
+        return Err(worktree_error(
+            "git.worktree_main",
+            "不能移除主工作树",
+            Some("请在主工作树或其他工作树中操作链接工作树".to_string()),
+        ));
+    }
+    if wt.bare {
+        return Err(worktree_error(
+            "git.worktree_not_allowed",
+            "不能移除裸仓库工作树",
+            None,
+        ));
+    }
+    if wt.locked {
+        return Err(worktree_error(
+            "git.worktree_locked",
+            format!("工作树「{}」已锁定，无法移除", name),
+            Some("请先运行 git worktree unlock 解锁".to_string()),
+        ));
+    }
+    let target_exists = Path::new(&target).is_dir();
+    if wt.prunable || !target_exists {
+        return Err(worktree_error(
+            "git.worktree_missing",
+            format!("工作树「{}」的目录已不存在", name),
+            Some("可以清理失效的工作树记录".to_string()),
+        ));
+    }
+
+    if !force && worktree_dirty(&target)? {
+        return Err(worktree_error(
+            "git.worktree_dirty",
+            format!("工作树「{}」有未提交的改动", name),
+            Some("强制移除会永久丢失这些未提交的改动".to_string()),
+        ));
+    }
+
+    let mut args: Vec<&str> = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.push("--");
+    args.push(&target);
+    // Always run from the main worktree so removing a linked worktree does not
+    // depend on the directory being deleted.
+    let out = run_git(&cwd, &args)?;
+    if !out.ok {
+        let detail = combined_output(&out);
+        if !force
+            && (detail.contains("use --force")
+                || detail.contains("modified or untracked")
+                || detail.contains("contains untracked"))
+        {
+            return Err(worktree_error(
+                "git.worktree_dirty",
+                format!("工作树「{}」有未提交的改动", name),
+                Some(format!(
+                    "强制移除会永久丢失这些未提交的改动：{}",
+                    detail
+                )),
+            ));
+        }
+        return Err(git_error("移除工作树", &detail));
+    }
+    // `worktree remove` deregisters the entry itself; a best-effort prune clears
+    // any stale administrative files left behind by earlier manual deletions.
+    let _ = run_git(&cwd, &["worktree", "prune"]);
+    Ok(format!("已移除工作树 {}", name))
+}
+
+/// Prune stale worktree administrative entries (e.g. directories deleted
+/// outside git) and return the refreshed worktree list.
+#[tauri::command]
+pub async fn git_worktree_prune(repo: String) -> Result<Vec<GitWorktree>, AppError> {
+    let list_out = git_ok(&repo, &["worktree", "list", "--porcelain"], "读取工作树")?;
+    let existing = parse_worktrees(&list_out.stdout, &repo);
+    let cwd = existing
+        .first()
+        .map(|w| w.path.clone())
+        .unwrap_or_else(|| repo.clone());
+    git_ok(&cwd, &["worktree", "prune"], "清理失效工作树")?;
+    let list_out = git_ok(&cwd, &["worktree", "list", "--porcelain"], "读取工作树")?;
+    Ok(parse_worktrees(&list_out.stdout, &repo))
+}
+
 fn validate_worktree_name(name: &str) -> Result<String, AppError> {
     let name = validate_branch_name(name)?;
     if name.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])

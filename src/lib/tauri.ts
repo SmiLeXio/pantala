@@ -249,6 +249,12 @@ export const gitWorktrees = (repo: string) => invoke<GitWorktree[]>("git_worktre
 export const gitWorktreeAdd = (repo: string, name: string, base?: string | null) =>
   invoke<string>("git_worktree_add", { repo, name, base: base ?? null });
 
+export const gitWorktreeRemove = (repo: string, path: string, force = false) =>
+  invoke<string>("git_worktree_remove", { repo, path, force });
+
+export const gitWorktreePrune = (repo: string) =>
+  invoke<GitWorktree[]>("git_worktree_prune", { repo });
+
 export const gitCheckout = (repo: string, name: string, dirtyMode?: "carry" | "stash") =>
   invoke<string>("git_checkout", { repo, name, dirtyMode: dirtyMode ?? null });
 
