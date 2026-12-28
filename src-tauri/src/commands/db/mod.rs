@@ -3,9 +3,10 @@ mod driver;
 mod model;
 mod secret;
 mod session;
+mod sqlclass;
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tauri::{Manager, State};
 
@@ -252,6 +253,82 @@ pub async fn db_table_data(
             filter_value.as_deref(),
         )
         .await
+}
+
+#[tauri::command]
+pub async fn db_execute(
+    state: State<'_, DbState>,
+    session_id: String,
+    query_id: String,
+    sql: String,
+    max_rows: Option<usize>,
+    timeout_ms: Option<u64>,
+    allow_write: Option<bool>,
+) -> Result<QueryResult, AppError> {
+    let session = state.get(&session_id)?;
+    let sql_trim = sql.trim();
+    if sql_trim.is_empty() {
+        return Err(AppError::new("DB.EMPTY_SQL", "SQL 语句为空"));
+    }
+    if sqlclass::is_write_statement(sql_trim) {
+        if session.read_only {
+            return Err(AppError::new(
+                "DB.READ_ONLY",
+                "当前连接为只读模式，已拒绝执行写操作",
+            ));
+        }
+        if !allow_write.unwrap_or(false) {
+            return Err(AppError::new(
+                "DB.READ_ONLY",
+                "只读模式已开启：拒绝执行写操作，可在设置中开启「允许数据库写操作」后重试",
+            ));
+        }
+    }
+    let max_rows = max_rows.unwrap_or(1000).clamp(1, 100_000);
+    let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000).clamp(1_000, 600_000));
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    state.queries.lock().unwrap().insert(query_id.clone(), tx);
+    let pool = session.pool.clone();
+    pool.reset_cancel();
+    let is_sqlite = matches!(pool, DbPool::Sqlite { .. });
+
+    let result = {
+        let fut = pool.execute(sql_trim, max_rows);
+        tokio::pin!(fut);
+        tokio::select! {
+            res = &mut fut => res,
+            _ = rx => {
+                pool.request_cancel();
+                if is_sqlite {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), &mut fut).await;
+                }
+                Err(AppError::new("DB.CANCELLED", "查询已取消"))
+            }
+            _ = tokio::time::sleep(timeout) => {
+                pool.request_cancel();
+                if is_sqlite {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), &mut fut).await;
+                }
+                Err(AppError::new(
+                    "DB.TIMEOUT",
+                    format!("查询超时（超过 {} 秒），已取消执行", timeout.as_secs()),
+                ))
+            }
+        }
+    };
+    if is_sqlite {
+        pool.reset_cancel();
+    }
+    state.queries.lock().unwrap().remove(&query_id);
+    result
+}
+
+#[tauri::command]
+pub async fn db_cancel_query(state: State<'_, DbState>, query_id: String) -> Result<(), AppError> {
+    if let Some(tx) = state.queries.lock().unwrap().remove(&query_id) {
+        let _ = tx.send(());
+    }
+    Ok(())
 }
 
 #[tauri::command]

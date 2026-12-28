@@ -336,6 +336,21 @@ export default function App() {
       }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
+      // While the database workspace is in front, file-editor shortcuts (Ctrl+S/W/P/F/G/Tab…)
+      // must not act on hidden file tabs. Sidebar toggle, settings and terminal still work.
+      if (store.dbWorkspaceOpen) {
+        if (!e.shiftKey && key === "b") {
+          e.preventDefault();
+          store.toggleSidebar();
+        } else if (!e.shiftKey && (e.code === "Comma" || key === "," || key === "<")) {
+          e.preventDefault();
+          store.setSettingsOpen(true);
+        } else if (!e.shiftKey && key === "`") {
+          e.preventDefault();
+          void store.openTerminalHere();
+        }
+        return;
+      }
       if (e.shiftKey) {
         if (key === "p") {
           e.preventDefault();

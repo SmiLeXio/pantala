@@ -1,12 +1,14 @@
 import {
   ArrowLeft01Icon,
   Cancel01Icon,
+  CommandLineIcon,
   Database01Icon,
 } from "@hugeicons/core-free-icons";
 
 import { UiIcon } from "../icons";
 import { useDbStore, type DbTab } from "../../stores/db";
 import { DbKindBadge } from "./DbKindBadge";
+import { SqlTabView } from "./SqlTabView";
 import { TableDataView } from "./TableDataView";
 import { TableStructureView } from "./TableStructureView";
 
@@ -67,7 +69,7 @@ export default function DbWorkspace() {
                 }`}
               >
                 <UiIcon
-                  icon={tab.kind === "sql" ? Database01Icon : Database01Icon}
+                  icon={tab.kind === "sql" ? CommandLineIcon : Database01Icon}
                   size={12}
                   className="shrink-0 opacity-70"
                 />
@@ -125,11 +127,7 @@ export default function DbWorkspace() {
           />
         )}
         {active?.kind === "data" && <TableDataView tab={active} />}
-        {active?.kind === "sql" && (
-          <div className="flex h-full items-center justify-center text-[12px] text-muted">
-            SQL 编辑器将在 D3 阶段提供
-          </div>
-        )}
+        {active?.kind === "sql" && <SqlTabView key={active.id} tab={active} />}
       </div>
     </div>
   );

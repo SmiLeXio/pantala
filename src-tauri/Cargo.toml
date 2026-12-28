@@ -28,7 +28,9 @@ portable-pty = "0.9"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "mysql", "postgres", "sqlite", "chrono", "uuid", "json", "bigdecimal"] }
 futures-util = "0.3"
 uuid = { version = "1", features = ["v4"] }
-tokio = { version = "1", features = ["time", "sync"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+bigdecimal = "0.4"
+tokio = { version = "1", features = ["time", "sync", "macros"] }
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
 
 [target.'cfg(windows)'.dependencies]

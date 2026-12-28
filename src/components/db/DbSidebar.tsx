@@ -3,6 +3,7 @@ import {
   Add01Icon,
   ArrowDown01Icon,
   ArrowRight01Icon,
+  CommandLineIcon,
   Database01Icon,
   DatabaseSettingIcon,
   Delete02Icon,
@@ -317,6 +318,7 @@ export default function DbSidebar() {
   const sessions = useDbStore((s) => s.sessions);
   const openStructureTab = useDbStore((s) => s.openStructureTab);
   const openDataTab = useDbStore((s) => s.openDataTab);
+  const openSqlTab = useDbStore((s) => s.openSqlTab);
 
   const [editing, setEditing] = useState<DbConnection | null>(null);
   const [creating, setCreating] = useState(false);
@@ -430,6 +432,17 @@ export default function DbSidebar() {
           <span className="text-[12px] font-medium text-ink">数据库</span>
         </div>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-label="新建 SQL 查询"
+            title="新建 SQL 查询"
+            data-testid="db-new-sql"
+            disabled={connections.length === 0}
+            onClick={() => openSqlTab()}
+            className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-35"
+          >
+            <UiIcon icon={CommandLineIcon} size={14} />
+          </button>
           <button
             type="button"
             aria-label="新建连接"

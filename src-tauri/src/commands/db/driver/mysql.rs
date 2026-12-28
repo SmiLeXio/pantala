@@ -136,7 +136,7 @@ use serde_json::Value;
 use sqlx::mysql::MySqlRow;
 use sqlx::{Column, Executor, TypeInfo, ValueRef};
 
-use super::super::model::{DbPageResult, QueryColumn};
+use super::super::model::{DbPageResult, QueryColumn, QueryResult};
 use super::convert::{blob_json, escape_like, int_json, uint_json};
 
 fn try_i64_or_u64(row: &MySqlRow, idx: usize, unsigned: bool) -> Option<Value> {
@@ -332,5 +332,58 @@ pub async fn table_data(
         primary_keys,
         elapsed_ms: started.elapsed().as_millis() as u64,
         has_more,
+    })
+}
+
+fn exec_error(e: sqlx::Error) -> crate::commands::error::AppError {
+    crate::commands::error::AppError::new("DB.EXECUTE", "SQL 执行失败").with_detail(e.to_string())
+}
+
+/// Execute one statement. Reads stream rows up to `max_rows` (plus one extra probe
+/// row to detect truncation); writes report affected rows.
+pub async fn execute(pool: &MySqlPool, sql: &str, max_rows: usize) -> DbResult<QueryResult> {
+    use futures_util::TryStreamExt;
+    let started = std::time::Instant::now();
+    let max_rows = max_rows.clamp(1, 100_000);
+    if super::super::sqlclass::is_write_statement(sql) {
+        let res = sqlx::query(sql)
+            .execute(pool)
+            .await
+            .map_err(exec_error)?;
+        return Ok(QueryResult {
+            columns: vec![],
+            rows: vec![],
+            row_count: 0,
+            truncated: false,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            affected_rows: Some(res.rows_affected()),
+            kind: "write".into(),
+        });
+    }
+    let mut stream = sqlx::query(sql).fetch(pool);
+    let mut columns: Vec<QueryColumn> = Vec::new();
+    let mut rows: Vec<Vec<Value>> = Vec::new();
+    let mut truncated = false;
+    while let Some(row) = stream.try_next().await.map_err(exec_error)? {
+        if rows.len() >= max_rows {
+            truncated = true;
+            break;
+        }
+        if columns.is_empty() {
+            columns = columns_from_row(&row);
+        }
+        rows.push(row_to_json(&row)?);
+    }
+    if columns.is_empty() {
+        columns = describe_columns(pool, sql).await.unwrap_or_default();
+    }
+    Ok(QueryResult {
+        columns,
+        row_count: rows.len(),
+        rows,
+        truncated,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        affected_rows: None,
+        kind: "rows".into(),
     })
 }

@@ -311,19 +311,16 @@ const READ_KEYWORDS = new Set([
   "WITH",
 ]);
 
-/** Effective top-level leading keywords of a statement (skipping `EXPLAIN`, `WITH` wrappers, etc.). */
-function effectiveKeywords(sql: string): string[] {
-  const tokens = tokensOf(sql);
-  const top = tokens.filter((t) => t.depth === 0).map((t) => t.word);
-  return top;
-}
-
 export function isWriteStatement(sql: string): boolean {
-  const top = effectiveKeywords(sql);
+  const all = tokensOf(sql);
+  const top = all.filter((t) => t.depth === 0).map((t) => t.word);
   if (top.length === 0) return false;
   const first = top[0];
   if (WRITE_KEYWORDS.has(first)) return true;
   if (first === "WITH") {
+    // Data-modifying CTEs (`WITH x AS (DELETE ...) SELECT ...`) hide the write
+    // keyword inside parentheses, so scan every token depth for write verbs.
+    if (all.slice(1).some((t) => WRITE_KEYWORDS.has(t.word))) return true;
     for (let i = 1; i < top.length; i += 1) {
       if (WRITE_KEYWORDS.has(top[i])) return true;
       if (["SELECT", "VALUES", "TABLE"].includes(top[i])) return false;

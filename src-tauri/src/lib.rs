@@ -5,8 +5,9 @@ use tauri::webview::{PermissionKind, PermissionResponse};
 
 use commands::clipboard::copy_to_clipboard;
 use commands::db::{
-    db_connection_delete, db_connection_save, db_connections_load, db_disconnect, db_history_load,
-    db_history_save, db_list_databases, db_open_session, db_test_connection, DbState,
+    db_cancel_query, db_connection_delete, db_connection_save, db_connections_load, db_disconnect,
+    db_execute, db_history_load, db_history_save, db_list_columns, db_list_databases,
+    db_list_indexes, db_list_tables, db_open_session, db_table_data, db_test_connection, DbState,
 };
 
 use commands::fs::{
@@ -51,6 +52,12 @@ pub fn run() {
             db_open_session,
             db_disconnect,
             db_list_databases,
+            db_list_tables,
+            db_list_columns,
+            db_list_indexes,
+            db_table_data,
+            db_execute,
+            db_cancel_query,
             db_history_load,
             db_history_save,
             write_file_atomic,

@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions, MySqlSslMode};
@@ -5,7 +7,7 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::{Connection};
 
-use super::model::{DbConnection, DbKind, DbPageResult, DbResult};
+use super::model::{DbConnection, DbKind, DbPageResult, DbResult, QueryResult};
 use crate::commands::error::AppError;
 
 pub mod convert;
@@ -13,10 +15,14 @@ pub mod mysql;
 pub mod postgres;
 pub mod sqlite;
 
+#[derive(Clone)]
 pub enum DbPool {
     MySql(MySqlPool),
     Postgres(PgPool),
-    Sqlite(SqlitePool),
+    Sqlite {
+        pool: SqlitePool,
+        interrupt: Arc<AtomicBool>,
+    },
 }
 
 impl DbPool {
@@ -24,7 +30,7 @@ impl DbPool {
         match self {
             DbPool::MySql(_) => DbKind::Mysql,
             DbPool::Postgres(_) => DbKind::Postgres,
-            DbPool::Sqlite(_) => DbKind::Sqlite,
+            DbPool::Sqlite { .. } => DbKind::Sqlite,
         }
     }
 
@@ -32,7 +38,33 @@ impl DbPool {
         match self {
             DbPool::MySql(pool) => pool.close().await,
             DbPool::Postgres(pool) => pool.close().await,
-            DbPool::Sqlite(pool) => pool.close().await,
+            DbPool::Sqlite { pool, .. } => pool.close().await,
+        }
+    }
+
+    /// Signal a running query to stop. SQLite uses a progress handler installed on
+    /// each pooled connection; network databases are cancelled by dropping the
+    /// in-flight future at the command layer.
+    pub fn request_cancel(&self) {
+        if let DbPool::Sqlite { interrupt, .. } = self {
+            interrupt.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Clear a previous SQLite interrupt before starting the next query. Only called
+    /// after the interrupted future has finished unwinding, so no other query can
+    /// observe the flag in between.
+    pub fn reset_cancel(&self) {
+        if let DbPool::Sqlite { interrupt, .. } = self {
+            interrupt.store(false, Ordering::SeqCst);
+        }
+    }
+
+    pub async fn execute(&self, sql: &str, max_rows: usize) -> DbResult<QueryResult> {
+        match self {
+            DbPool::MySql(pool) => mysql::execute(pool, sql, max_rows).await,
+            DbPool::Postgres(pool) => postgres::execute(pool, sql, max_rows).await,
+            DbPool::Sqlite { pool, .. } => sqlite::execute(pool, sql, max_rows).await,
         }
     }
 
@@ -50,7 +82,7 @@ impl DbPool {
                     .await
                     .ok()
             }
-            DbPool::Sqlite(pool) => {
+            DbPool::Sqlite { pool, .. } => {
                 sqlx::query_scalar::<_, String>("SELECT sqlite_version()")
                     .fetch_one(pool)
                     .await
@@ -63,7 +95,7 @@ impl DbPool {
         match self {
             DbPool::MySql(pool) => mysql::list_databases(pool).await,
             DbPool::Postgres(pool) => postgres::list_databases(pool).await,
-            DbPool::Sqlite(pool) => sqlite::list_databases(pool).await,
+            DbPool::Sqlite { pool, .. } => sqlite::list_databases(pool).await,
         }
     }
 
@@ -71,7 +103,7 @@ impl DbPool {
         match self {
             DbPool::MySql(pool) => mysql::list_tables(pool, database).await,
             DbPool::Postgres(pool) => postgres::list_tables(pool, database).await,
-            DbPool::Sqlite(pool) => sqlite::list_tables(pool).await,
+            DbPool::Sqlite { pool, .. } => sqlite::list_tables(pool).await,
         }
     }
 
@@ -87,7 +119,7 @@ impl DbPool {
                 mysql::list_columns(pool, db, table).await
             }
             DbPool::Postgres(pool) => postgres::list_columns(pool, schema, table).await,
-            DbPool::Sqlite(pool) => sqlite::list_columns(pool, schema, table).await,
+            DbPool::Sqlite { pool, .. } => sqlite::list_columns(pool, schema, table).await,
         }
     }
 
@@ -103,7 +135,7 @@ impl DbPool {
                 mysql::list_indexes(pool, db, table).await
             }
             DbPool::Postgres(pool) => postgres::list_indexes(pool, schema, table).await,
-            DbPool::Sqlite(pool) => sqlite::list_indexes(pool, schema, table).await,
+            DbPool::Sqlite { pool, .. } => sqlite::list_indexes(pool, schema, table).await,
         }
     }
 
@@ -128,7 +160,7 @@ impl DbPool {
             DbPool::Postgres(pool) => {
                 postgres::table_data(pool, schema, table, limit, offset, order_by, order_dir, filter_column, filter_value).await
             }
-            DbPool::Sqlite(pool) => {
+            DbPool::Sqlite { pool, .. } => {
                 sqlite::table_data(pool, schema, table, limit, offset, order_by, order_dir, filter_column, filter_value).await
             }
         }
@@ -167,13 +199,27 @@ pub async fn connect(
             if conn.read_only {
                 options = options.read_only(true);
             }
+            let interrupt = Arc::new(AtomicBool::new(false));
+            let interrupt_for_hook = interrupt.clone();
             // SQLite 单连接串行执行，避免长查询占满池后又互锁。
             SqlitePoolOptions::new()
                 .max_connections(1)
                 .acquire_timeout(timeout)
+                .after_connect(move |conn, _meta| {
+                    let interrupt = interrupt_for_hook.clone();
+                    Box::pin(async move {
+                        let mut handle = conn.lock_handle().await?;
+                        // Returning `false` from the progress callback interrupts the
+                        // running statement, which is how cancel/timeout stop long queries.
+                        handle.set_progress_handler(1000, move || {
+                            !interrupt.load(Ordering::Relaxed)
+                        });
+                        Ok(())
+                    })
+                })
                 .connect_with(options)
                 .await
-                .map(DbPool::Sqlite)
+                .map(|pool| DbPool::Sqlite { pool, interrupt })
                 .map_err(|e| err("连接 SQLite", e))
         }
         DbKind::Mysql => {
@@ -265,7 +311,7 @@ pub async fn ping(pool: &DbPool) -> DbResult<()> {
             let mut conn = pool.acquire().await.map_err(|e| err("连接 PostgreSQL", e))?;
             conn.ping().await.map_err(|e| err("连接 PostgreSQL", e))
         }
-        DbPool::Sqlite(pool) => {
+        DbPool::Sqlite { pool, .. } => {
             sqlx::query("SELECT 1")
                 .execute(pool)
                 .await
