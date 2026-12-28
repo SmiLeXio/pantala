@@ -19,6 +19,14 @@ use sqlx::Row;
 
 use super::super::model::{DbColumnInfo, DbIndexInfo, DbTableInfo};
 
+/// Read a numeric metadata column regardless of signedness (information_schema
+/// counters differ between MySQL / MariaDB / proxy versions).
+fn opt_i64_at(row: &sqlx::mysql::MySqlRow, idx: usize) -> Option<i64> {
+    row.try_get::<i64, _>(idx)
+        .ok()
+        .or_else(|| row.try_get::<u64, _>(idx).ok().and_then(|v| i64::try_from(v).ok()))
+}
+
 pub async fn list_tables(
     pool: &MySqlPool,
     database: Option<&str>,
@@ -38,10 +46,12 @@ pub async fn list_tables(
     .map_err(|e| err("读取表列表", e))?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        let name: String = row.try_get("table_name").map_err(|e| err("读取表列表", e))?;
-        let table_type: String = row.try_get("table_type").unwrap_or_default();
-        let table_rows: Option<i64> = row.try_get("table_rows").ok();
-        let column_count: Option<i64> = row.try_get("column_count").ok();
+        // Use positional access: some MySQL-compatible servers/proxies return
+        // information_schema aliases in a different case than requested.
+        let name: String = row.try_get(0).map_err(|e| err("读取表列表", e))?;
+        let table_type: String = row.try_get(1).unwrap_or_default();
+        let table_rows: Option<i64> = opt_i64_at(&row, 2);
+        let column_count: Option<i64> = opt_i64_at(&row, 3);
         out.push(DbTableInfo {
             schema: database.to_string(),
             name,
@@ -75,11 +85,11 @@ pub async fn list_columns(
     .map_err(|e| err("读取列信息", e))?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        let name: String = row.try_get("column_name").map_err(|e| err("读取列信息", e))?;
-        let data_type: Option<String> = row.try_get("column_type").ok();
-        let nullable: String = row.try_get("is_nullable").unwrap_or_else(|_| "YES".into());
-        let key: Option<String> = row.try_get("column_key").ok();
-        let default_value: Option<String> = row.try_get("column_default").ok();
+        let name: String = row.try_get(0).map_err(|e| err("读取列信息", e))?;
+        let data_type: Option<String> = row.try_get(1).ok();
+        let nullable: String = row.try_get(2).unwrap_or_else(|_| "YES".into());
+        let key: Option<String> = row.try_get(3).ok();
+        let default_value: Option<String> = row.try_get(4).ok();
         out.push(DbColumnInfo {
             name,
             data_type: data_type.unwrap_or_else(|| "UNKNOWN".into()),
@@ -108,9 +118,9 @@ pub async fn list_indexes(
     .map_err(|e| err("读取索引信息", e))?;
     let mut out: Vec<DbIndexInfo> = Vec::new();
     for row in rows {
-        let name: String = row.try_get("index_name").map_err(|e| err("读取索引信息", e))?;
-        let non_unique: i64 = row.try_get("non_unique").unwrap_or(1);
-        let column: String = row.try_get("column_name").unwrap_or_default();
+        let name: String = row.try_get(0).map_err(|e| err("读取索引信息", e))?;
+        let non_unique: i64 = opt_i64_at(&row, 1).unwrap_or(1);
+        let column: String = row.try_get(2).unwrap_or_default();
         if let Some(existing) = out.iter_mut().find(|i| i.name == name) {
             if !column.is_empty() {
                 existing.columns.push(column);
