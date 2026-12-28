@@ -18,14 +18,6 @@ impl DbKind {
             DbKind::Sqlite => None,
         }
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            DbKind::Mysql => "MySQL / MariaDB",
-            DbKind::Postgres => "PostgreSQL",
-            DbKind::Sqlite => "SQLite",
-        }
-    }
 }
 
 /// Connection metadata persisted in `db-connections.json`. Passwords never live here.
@@ -170,17 +162,6 @@ pub struct QueryResult {
     pub affected_rows: Option<u64>,
     /// `rows` | `write`
     pub kind: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DbQueryOptions {
-    #[serde(default)]
-    pub max_rows: Option<usize>,
-    #[serde(default)]
-    pub timeout_ms: Option<u64>,
-    #[serde(default)]
-    pub allow_write: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]

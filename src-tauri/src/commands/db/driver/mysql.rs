@@ -1,11 +1,7 @@
 use sqlx::mysql::MySqlPool;
 
-use super::super::model::{DbKind, DbResult};
+use super::super::model::DbResult;
 use super::err;
-
-pub fn kind() -> DbKind {
-    DbKind::Mysql
-}
 
 pub async fn list_databases(pool: &MySqlPool) -> DbResult<Vec<String>> {
     let names = sqlx::query_scalar::<_, String>("SHOW DATABASES")

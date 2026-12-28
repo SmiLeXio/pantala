@@ -31,8 +31,9 @@
 - 会话自动恢复：打开的项目、标签页、光标与滚动位置、分栏布局
 
 ### 轻量、快速
-- 安装包约 4–6 MB，冷启动不到 1 秒，空闲内存约 100 MB
+- 安装包约 6–10 MB，冷启动不到 1 秒，空闲内存约 164 MB（3 项目 / 20 标签）
 - Tauri 2（Rust 后端 + 系统 WebView2），界面用 React 19 + Vite + Tailwind CSS 4
+- 数据库模块按需激活：启动时不加载数据库前端代码、不创建连接池，打开连接时才建立并在空闲 5 分钟后自动释放
 - 无插件市场、无常驻语言服务，干完活随手关掉无负担
 
 ### 编辑
@@ -49,6 +50,14 @@
 - 提交：提交信息输入框（`Ctrl+Enter`）、修正上次提交、提交已跟踪 / 提交已暂存
 - 历史页：提交时间线、引用徽章、展开查看文件改动、差异视图（统一 / 并排 / 可编辑）
 - 远程：获取 / 拉取 / 推送；合并冲突引导，解决后标记已解决，或一键放弃合并
+
+### 数据库
+- 支持 MySQL / MariaDB、PostgreSQL、SQLite；连接管理、测试连接、SSL 与 CA 证书；密码保存在 Windows 凭据管理器（`keyring`），不写入配置文件
+- 默认只读：设置中开启「允许数据库写操作」后才允许写入；每个连接也可单独设为只读；UPDATE / DELETE / DDL 执行前需确认，无 WHERE 的 UPDATE / DELETE 会额外警告；已有连接池的只读设置变更立即生效
+- 导航树：库 → 表 / 视图 → 列 / 索引；表数据分页页（每页 200 行、排序、单列过滤、单元格查看与复制、CSV / JSON 导出）
+- SQL 标签：运行当前语句 / 选中语句 / 全部（`Ctrl+Enter` / `Ctrl+Shift+Enter`）、多结果子标签、取消查询、超时与最大行数上限、每连接查询历史（最多 200 条）
+- 导入本机连接：DBeaver、DataGrip / IntelliJ IDEA、Navicat（Windows 注册表）、HeidiSQL、MySQL Workbench；只读取主机、端口、库、用户、SSL 等配置参数，不读取或解密各家保存的密码，网络连接导入后标记「需填写密码」
+- 按需激活：数据库侧栏与工作区以独立 chunk 懒加载；打开连接才创建连接池，空闲 5 分钟自动关闭，关闭该连接最后一个标签或点击断开时立即释放
 
 ### 分支与工作树
 - 状态栏与 Git 侧栏底部的工作树 / 分支 chip，点击打开 Zed 风格切换面板（模糊筛选）
@@ -101,6 +110,7 @@ pnpm build          # 仅构建前端（tsc + vite build）
 | 编辑器 | CodeMirror 6（语言包按需懒加载） |
 | 图标 | Hugeicons |
 | 终端 | xterm.js · portable-pty |
+| 数据库 | sqlx（MySQL / MariaDB · PostgreSQL · SQLite，精简 feature）· keyring（Windows 凭据管理器）· winreg（读取本机 Navicat 连接） |
 | Git | libgit2（`git2`，状态 / 日志 / 差异）+ 系统 `git` CLI（分支 / 工作树 / 合并 / 远程操作） |
 | 文件与搜索 | `ignore` · `notify` · `regex` · `encoding_rs` · `trash` |
 
@@ -110,14 +120,29 @@ release 构建在 Windows 11 / WebView2 上的实测（目标见 [docs/plan.md](
 
 | 指标 | 实测 |
 | --- | --- |
-| 安装包 | MSI 5.85 MiB · NSIS 3.76 MiB · 便携版 5.17 MiB |
-| 冷启动到首帧 | 约 0.4–0.7 s |
-| 空闲内存（3 项目 / 20 标签） | 约 100 MB（任务管理器私有工作集） |
+| 安装包 | MSI 10.08 MiB · NSIS 6.10 MiB · 便携版 8.11 MiB |
+| 冷启动到首帧 | 约 0.2–0.4 s（页面内 `first-frame` 210–276 ms、`init-done` 295–408 ms，属于测量波动） |
+| 空闲内存（3 项目 / 20 标签） | 约 164 MB（任务管理器私有工作集，163.7 MB） |
 | 打开 10 万文件仓库首屏 | 约 76 ms |
 | 1 GB 仓库内容搜索 | 首条约 36 ms，总计约 0.7 s |
 | Git status（5000 个变更文件） | 约 76 ms |
 
 > 数值随机器与后台负载会有波动；可用 `F2` 或 URL 加 `?perf` 打开内置性能面板查看实时指标。
+
+**数据库模块开销对比**（同一 release 基准脚本与 Windows 环境；基线为无数据库模块的 M15 构建）：
+
+| 指标 | M15 基线 | 含数据库模块 | 差值 |
+| --- | --- | --- | --- |
+| NSIS 安装包 | 3.79 MiB | 6.10 MiB | +2.31 MiB |
+| MSI 安装包 | 5.88 MiB | 10.08 MiB | +4.20 MiB |
+| 便携版 zip | 5.20 MiB | 8.11 MiB | +2.91 MiB |
+| 冷启动（空配置，`init-done`） | 309 ms | 295 ms | 噪声范围内 |
+| 20 标签冷启动（`init-done`） | 300–303 ms | 357–408 ms | 约 +0.06–0.1 s，仍在 0.5 s 内 |
+| 空闲内存 · 私有工作集（3 项目 / 20 标签） | 163.1 MB | 163.7 MB | +0.6 MB |
+| 空闲内存 · PrivatePageCount | 263.6 MB | 264.6 MB | +1.0 MB |
+| 开机加载的数据库前端 chunk | 0 | 0 | 启动时不执行任何数据库代码 |
+
+> 体积增量主要来自内嵌的 MySQL / PostgreSQL / SQLite 驱动与 TLS；启动时数据库 chunk 加载数为 0、无数据库 DOM 且不创建连接池。
 
 ## 快捷键（常用）
 
@@ -146,18 +171,20 @@ src/                      前端（React）
   components/explorer/    资源管理器侧栏与文件树
   components/editor/      CodeMirror 封装、标签页、查找替换
   components/git/         Git 侧栏、分支/工作树面板、差异视图
+  components/db/          数据库侧栏、导航树、表数据、SQL 标签与执行结果、导入向导（懒加载）
   components/terminal/    内嵌终端
-  stores/                 Zustand 状态（workspace / git / terminal / search）
+  stores/                 Zustand 状态（workspace / git / terminal / search / db）
   lib/                    Tauri 命令封装、语言加载、会话、diff 解析等
 src-tauri/                后端（Rust）
-  src/commands/           fs · git · watch · search · terminal · clipboard
+  src/commands/           fs · git · watch · search · terminal · clipboard · db（连接/导入/驱动/凭据）
 assets/                   logo 与图标源文件
-docs/                     设计方案、命名记录、变更记录
+docs/                     设计方案、命名记录、数据库方案、变更记录
 ```
 
 ## 文档
 
 - [设计方案](docs/plan.md)
+- [数据库模块方案](docs/db-plan.md)
 - [命名记录](docs/naming.md)
 - [完整变更记录](docs/CHANGELOG.md)
 

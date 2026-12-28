@@ -577,7 +577,7 @@ export default function DbSidebar() {
               data-connection-id={conn.id}
             >
               <div
-                className={`group flex items-center gap-1 rounded-md px-1.5 py-1.5 hover:bg-panel-2/70 ${
+                className={`group relative flex items-center gap-1 rounded-md px-1.5 py-1.5 hover:bg-panel-2/70 ${
                   open ? "bg-panel-2/40" : ""
                 }`}
               >
@@ -628,7 +628,7 @@ export default function DbSidebar() {
                     className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"
                   />
                 )}
-                <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                <div className="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 rounded bg-panel-2/95 px-0.5 opacity-0 shadow-sm transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
                   <button
                     type="button"
                     aria-label={`测试连接 ${conn.name}`}

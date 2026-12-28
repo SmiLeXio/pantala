@@ -52,7 +52,15 @@ pub async fn db_connection_save(
     app: tauri::AppHandle,
     input: DbConnectionInput,
 ) -> Result<DbConnection, AppError> {
-    config::save_connection(&app, input)
+    let saved = config::save_connection(&app, input)?;
+    // Apply read-only changes to already-open pools of this connection immediately.
+    let state = app.state::<DbState>();
+    for session in state.sessions.lock().unwrap().values() {
+        if session.connection_id == saved.id {
+            session.set_read_only(saved.read_only);
+        }
+    }
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -167,7 +175,7 @@ pub async fn db_open_session(
         kind: conn.kind,
         database: requested_db,
         server_version: version,
-        read_only: conn.read_only,
+        read_only: std::sync::atomic::AtomicBool::new(conn.read_only),
         pool,
         last_used: std::sync::atomic::AtomicU64::new(session::now_secs()),
     });
@@ -281,7 +289,7 @@ pub async fn db_execute(
         return Err(AppError::new("DB.EMPTY_SQL", "SQL 语句为空"));
     }
     if sqlclass::is_write_statement(sql_trim) {
-        if session.read_only {
+        if session.is_read_only() {
             return Err(AppError::new(
                 "DB.READ_ONLY",
                 "当前连接为只读模式，已拒绝执行写操作",

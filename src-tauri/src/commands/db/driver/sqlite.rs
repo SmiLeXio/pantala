@@ -1,11 +1,7 @@
 use sqlx::sqlite::SqlitePool;
 
-use super::super::model::{DbKind, DbResult};
+use super::super::model::DbResult;
 use super::err;
-
-pub fn kind() -> DbKind {
-    DbKind::Sqlite
-}
 
 pub async fn list_databases(_pool: &SqlitePool) -> DbResult<Vec<String>> {
     Ok(vec!["main".to_string()])

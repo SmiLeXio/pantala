@@ -3,9 +3,19 @@
 超轻量代码编辑器，面向 AI 编码时代的「手动补刀」场景：秒开、省内存、关掉无感。
 
 - 方案文档：[docs/plan.md](docs/plan.md)
+- 数据库模块方案：[docs/db-plan.md](docs/db-plan.md)
 - 命名记录：[docs/naming.md](docs/naming.md)
 
-## 当前状态：M0 + M1 + M2 + M3 + M4 + M5 + M6 + M7 + M8 + M9 + M10 + M11 + M12 + M13 + M14 + M15 + 试用优化
+## 当前状态：M0 + M1 + M2 + M3 + M4 + M5 + M6 + M7 + M8 + M9 + M10 + M11 + M12 + M13 + M14 + M15 + 试用优化 + 数据库模块（D0–D5）
+
+**数据库模块（D0–D5）**
+- 连接与凭据：支持 MySQL / MariaDB、PostgreSQL、SQLite；连接配置保存在 `%APPDATA%\com.pantala.editor\db-connections.json`（原子写入，版本 1），密码只存 Windows 凭据管理器（`keyring` 服务 `com.pantala.editor.db`，用户名即连接 ID），不落盘、不序列化、不进入日志；连接支持测试、SSL / CA 证书、颜色与备注；删除连接同步删除凭据
+- 只读与安全：全局默认只读，设置面板可开启「允许数据库写操作」；每个连接可单独设为只读，且保存后立即更新已打开连接池的只读状态；后端 `db_execute` 与前端 `sqlclass` / `isWriteStatement` 双重识别写语句（含 `WITH ... AS (DELETE ...)` 等嵌套与多语句场景），只读时返回 `DB.READ_ONLY`；写操作（UPDATE / DELETE / DDL）执行前弹出确认框，无 WHERE 的 UPDATE / DELETE 显示额外警告并要求「仍然执行」
+- 导航与表数据：ActivityRail 新增「数据库」入口；导航树 库 → 表 / 视图 → 列 / 索引，支持内联过滤、展开懒加载、连接测试 / 编辑 / 断开 / 删除、只读与需填写密码标记；表数据分页页（每页 200 行、上一页 / 下一页 / 跳页、列排序、单列 LIKE 过滤、虚拟滚动结果表格、单元格查看 / 复制、CSV（UTF-8 BOM + CRLF）/ JSON 导出）
+- SQL 标签：CodeMirror 6 SQL 编辑器（按连接方言切换 MySQL / PostgreSQL / SQLite 高亮，编辑器内容与选区同步）；运行当前语句 / 选中语句 / 全部（`Ctrl+Enter` / `Ctrl+Shift+Enter`，命令按钮与快捷键并存）；多语句结果子标签；取消查询（SQLite 通过 progress handler 中断，网络数据库丢弃执行 future）；超时（默认 30 s，可设 1–600 s）；最大行数（默认 1000，1–100000，流式读取多取 1 行判断截断）；每连接查询历史最多 200 条（持久化到 `db-history.json`，可一键填回编辑器）
+- 导入本机连接：只读扫描 DBeaver（`data-sources.json`）、DataGrip / IntelliJ IDEA（`dataSources.xml`）、Navicat（Windows 注册表 `HKCU\Software\PremiumSoft\Navicat*\Servers` 与测试夹具）、HeidiSQL（`servers*.json`）、MySQL Workbench（`connections.xml`），支持 JDBC URL 解析与类型映射；只提取主机、端口、库、用户、SSL / CA 等非敏感参数，不读取或解密密码；导入列表可全选 / 取消 / 逐项勾选，跳过项展示原因；导入后的网络连接标记「需填写密码」，SQLite 连接不标记，填写密码后自动清除标记；配置目录与来源路径写入备注
+- 懒加载与内存约束：数据库侧栏（`DbSidebar`）、工作区（`DbWorkspace`）、状态库（`db`）、类型徽章（`DbKindBadge`）为独立 Vite chunk，`App.tsx` 使用 `React.lazy`，ActivityRail 点击时才动态 import `stores/db`；启动时不加载任何数据库 chunk、不创建连接池、不启动后台任务；首次打开连接才创建连接池，空闲 5 分钟由后台清理任务回收，无会话时清理任务自动退出，关闭连接最后一个标签 / 点击断开立即释放连接池；`Cargo.toml` 中 sqlx 默认关闭全部特性，仅开启 `runtime-tokio`、`tls-rustls-ring-native-roots`、`mysql`、`postgres`、`sqlite`、`chrono`、`uuid`、`json`、`bigdecimal`
+- 自测与基准：Rust 单元测试 17 项（JDBC URL、连接类型映射、各工具解析与跳过规则、XML 解析、SQL 写语句分类、SQLite 驱动）+ 开发窗口 CDP E2E（D0 15 项、D1 18 项、D2 27 项、D3 34 项、D4 37 项、D5 9 项，全部通过）；release 构建对比 M15 基线：NSIS 3.79 → 6.10 MiB、MSI 5.88 → 10.08 MiB、便携版 5.20 → 8.11 MiB；冷启动与空闲内存在测量噪声内（3 项目 / 20 标签私有工作集 163.1 → 163.7 MB，PrivatePageCount 263.6 → 264.6 MB），启动时数据库 chunk 加载数为 0
 
 **M0 骨架**
 - Tauri 2 + Vite + React + TypeScript + Zustand + Tailwind CSS 4

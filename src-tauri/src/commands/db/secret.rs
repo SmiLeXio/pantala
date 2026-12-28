@@ -37,8 +37,3 @@ pub fn get_password(connection_id: &str) -> DbResult<Option<String>> {
         )),
     }
 }
-
-/// True when a credential exists; keyring failures are treated as "unknown / absent" for listing.
-pub fn has_password(connection_id: &str) -> bool {
-    matches!(get_password(connection_id), Ok(Some(_)))
-}

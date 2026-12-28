@@ -26,14 +26,6 @@ pub enum DbPool {
 }
 
 impl DbPool {
-    pub fn kind(&self) -> DbKind {
-        match self {
-            DbPool::MySql(_) => DbKind::Mysql,
-            DbPool::Postgres(_) => DbKind::Postgres,
-            DbPool::Sqlite { .. } => DbKind::Sqlite,
-        }
-    }
-
     pub async fn close(&self) {
         match self {
             DbPool::MySql(pool) => pool.close().await,

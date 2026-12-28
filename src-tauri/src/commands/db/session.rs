@@ -17,7 +17,7 @@ pub struct Session {
     pub kind: DbKind,
     pub database: Option<String>,
     pub server_version: Option<String>,
-    pub read_only: bool,
+    pub read_only: AtomicBool,
     pub pool: DbPool,
     pub last_used: AtomicU64,
 }
@@ -27,6 +27,14 @@ impl Session {
         self.last_used.store(now_secs(), Ordering::Relaxed);
     }
 
+    pub fn is_read_only(&self) -> bool {
+        self.read_only.load(Ordering::Acquire)
+    }
+
+    pub fn set_read_only(&self, value: bool) {
+        self.read_only.store(value, Ordering::Release);
+    }
+
     pub fn info(&self) -> DbSessionInfo {
         DbSessionInfo {
             session_id: self.id.clone(),
@@ -34,7 +42,7 @@ impl Session {
             kind: self.kind,
             database: self.database.clone(),
             server_version: self.server_version.clone(),
-            read_only: self.read_only,
+            read_only: self.is_read_only(),
         }
     }
 }
@@ -69,10 +77,6 @@ impl DbState {
 
     pub fn remove(&self, session_id: &str) -> Option<Arc<Session>> {
         self.sessions.lock().unwrap().remove(session_id)
-    }
-
-    pub fn session_count(&self) -> usize {
-        self.sessions.lock().unwrap().len()
     }
 }
 
