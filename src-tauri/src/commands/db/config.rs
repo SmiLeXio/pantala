@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
-use super::model::{DbConnection, DbConnectionInput, DbResult, QueryHistoryEntry};
+use super::model::{DbConnection, DbConnectionInput, DbKind, DbResult, QueryHistoryEntry};
 use super::secret;
 use crate::commands::error::AppError;
 
@@ -74,9 +74,15 @@ fn read_connections(app: &tauri::AppHandle) -> DbResult<Vec<DbConnection>> {
     Ok(parsed.connections)
 }
 
+fn needs_password(kind: DbKind, source: Option<&str>, has_password: bool) -> bool {
+    kind != DbKind::Sqlite
+        && source.map(|s| !s.trim().is_empty()).unwrap_or(false)
+        && !has_password
+}
+
 fn decorate(mut conn: DbConnection) -> DbConnection {
     conn.has_password = matches!(secret::get_password(&conn.id), Ok(Some(_)));
-    conn.password_required = conn.source.is_some() && !conn.has_password;
+    conn.password_required = needs_password(conn.kind, conn.source.as_deref(), conn.has_password);
     conn
 }
 
@@ -85,9 +91,7 @@ pub fn load_connections(app: &tauri::AppHandle) -> DbResult<Vec<DbConnection>> {
     for conn in &mut conns {
         let has = matches!(secret::get_password(&conn.id), Ok(Some(_)));
         conn.has_password = has;
-        if conn.source.is_some() {
-            conn.password_required = !has;
-        }
+        conn.password_required = needs_password(conn.kind, conn.source.as_deref(), has);
     }
     Ok(conns)
 }
@@ -166,8 +170,7 @@ pub fn save_connection(
         note: trimmed(&input.note),
         source: trimmed(&input.source),
         has_password,
-        password_required: input.source.as_deref().map(|s| !s.is_empty()).unwrap_or(false)
-            && !has_password,
+        password_required: needs_password(input.kind, input.source.as_deref(), has_password),
         created_at: existing.as_ref().map(|c| c.created_at).unwrap_or(now),
         updated_at: now,
     };

@@ -7,7 +7,8 @@ use commands::clipboard::copy_to_clipboard;
 use commands::db::{
     db_cancel_query, db_connection_delete, db_connection_save, db_connections_load, db_disconnect,
     db_execute, db_history_load, db_history_save, db_list_columns, db_list_databases,
-    db_list_indexes, db_list_tables, db_open_session, db_table_data, db_test_connection, DbState,
+    db_list_indexes, db_list_tables, db_open_session, db_scan_local_connections, db_table_data,
+    db_test_connection, DbState,
 };
 
 use commands::fs::{
@@ -48,6 +49,7 @@ pub fn run() {
             db_connections_load,
             db_connection_save,
             db_connection_delete,
+            db_scan_local_connections,
             db_test_connection,
             db_open_session,
             db_disconnect,

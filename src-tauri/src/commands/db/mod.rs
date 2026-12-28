@@ -1,5 +1,6 @@
 mod config;
 mod driver;
+mod import;
 mod model;
 mod secret;
 mod session;
@@ -57,6 +58,15 @@ pub async fn db_connection_save(
 #[tauri::command]
 pub async fn db_connection_delete(app: tauri::AppHandle, id: String) -> Result<(), AppError> {
     config::delete_connection(&app, &id)
+}
+
+/// Scan other desktop database tools on this machine for connection parameters.
+/// Only non-secret fields are read; passwords are never accessed or decrypted.
+#[tauri::command]
+pub async fn db_scan_local_connections() -> Result<ImportScanResult, AppError> {
+    tauri::async_runtime::spawn_blocking(import::scan)
+        .await
+        .map_err(|e| AppError::new("DB.IMPORT_SCAN", format!("扫描本机连接失败：{}", e)))
 }
 
 #[tauri::command]

@@ -15,7 +15,7 @@ import {
   type DbTestResult,
 } from "../../lib/db";
 import { formatError } from "../../lib/tauri";
-import { getDefaultPort, DB_COLORS } from "./dbUi";
+import { getDefaultPort, DB_COLORS, sourceLabel } from "./dbUi";
 import { useDbStore } from "../../stores/db";
 
 interface Props {
@@ -310,7 +310,7 @@ export function ConnectionForm({ connection, onClose, onSaved }: Props) {
                   )}
                   {connection?.passwordRequired && !clearPassword && (
                     <div className="text-[11px] text-amber-400/90">
-                      该连接从 {connection.source} 导入，仅导入配置参数，密码需在这里重新填写并保存到系统凭据管理器。
+                      该连接从 {sourceLabel(connection.source)} 导入，仅导入配置参数，密码需在这里重新填写并保存到系统凭据管理器。
                     </div>
                   )}
                 </div>

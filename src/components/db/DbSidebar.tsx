@@ -5,6 +5,7 @@ import {
   ArrowRight01Icon,
   CommandLineIcon,
   Database01Icon,
+  DatabaseImportIcon,
   DatabaseSettingIcon,
   Delete02Icon,
   Edit02Icon,
@@ -28,6 +29,7 @@ import {
   type LoadState,
 } from "../../stores/db";
 import { ConnectionForm } from "./ConnectionForm";
+import { ImportDialog, type ImportSummary } from "./ImportDialog";
 import { connectionTarget, kindShort, sourceLabel } from "./dbUi";
 
 interface Notice {
@@ -322,6 +324,7 @@ export default function DbSidebar() {
 
   const [editing, setEditing] = useState<DbConnection | null>(null);
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<DbConnection | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -424,6 +427,19 @@ export default function DbSidebar() {
     );
   };
 
+  const handleImported = (summary: ImportSummary) => {
+    const failed = summary.total - summary.imported;
+    const parts = [`已导入 ${summary.imported} 个连接`];
+    if (summary.needsPassword > 0 && summary.imported > 0) {
+      parts.push(`${summary.needsPassword} 个需填写密码`);
+    }
+    if (failed > 0) parts.push(`${failed} 个导入失败`);
+    setNotice({
+      kind: summary.imported === 0 ? "error" : failed > 0 ? "error" : "info",
+      text: summary.imported === 0 ? "未能导入任何连接" : parts.join("，"),
+    });
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="db-sidebar">
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-1.5">
@@ -442,6 +458,16 @@ export default function DbSidebar() {
             className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-35"
           >
             <UiIcon icon={CommandLineIcon} size={14} />
+          </button>
+          <button
+            type="button"
+            aria-label="从本机工具导入连接"
+            title="从 DBeaver / DataGrip / Navicat / HeidiSQL / MySQL Workbench 导入本机连接（只导参数，不含密码）"
+            data-testid="db-import-local"
+            onClick={() => setImporting(true)}
+            className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
+          >
+            <UiIcon icon={DatabaseImportIcon} size={14} />
           </button>
           <button
             type="button"
@@ -512,6 +538,14 @@ export default function DbSidebar() {
             >
               新建连接
             </button>
+            <button
+              type="button"
+              data-testid="db-import-empty-button"
+              onClick={() => setImporting(true)}
+              className="mt-3 ml-2 rounded border border-line px-3 py-1 text-[12px] text-muted hover:bg-panel-2 hover:text-ink"
+            >
+              导入本机连接
+            </button>
           </div>
         )}
         {!connectionsError && connections.length > 0 && filtered.length === 0 && (
@@ -536,7 +570,12 @@ export default function DbSidebar() {
             );
           });
           return (
-            <div key={conn.id} className="mb-0.5" data-testid="db-connection-row">
+            <div
+              key={conn.id}
+              className="mb-0.5"
+              data-testid="db-connection-row"
+              data-connection-id={conn.id}
+            >
               <div
                 className={`group flex items-center gap-1 rounded-md px-1.5 py-1.5 hover:bg-panel-2/70 ${
                   open ? "bg-panel-2/40" : ""
@@ -555,7 +594,7 @@ export default function DbSidebar() {
                 <button
                   type="button"
                   data-testid="db-connection-name"
-                  title={connectionTarget(conn)}
+                  title={`${connectionTarget(conn)}${conn.source ? ` · 导入自 ${sourceLabel(conn.source)}` : ""}`}
                   onClick={() => toggleConnExpand(conn.id)}
                   className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                 >
@@ -649,6 +688,15 @@ export default function DbSidebar() {
                   <div className="flex items-center gap-1.5 py-1 pl-1 text-[10px] text-muted/80">
                     <span>{kindShort(conn.kind)}</span>
                     <span className="truncate">{connectionTarget(conn)}</span>
+                    {conn.source && (
+                      <span
+                        data-testid="db-connection-source"
+                        className="shrink-0 text-muted/60"
+                        title="导入来源"
+                      >
+                        · {sourceLabel(conn.source)}
+                      </span>
+                    )}
                   </div>
                   {(!dbState || dbState.status === "loading") && (
                     <div className="px-2 py-1 text-[11px] text-muted">正在读取数据库…</div>
@@ -694,6 +742,9 @@ export default function DbSidebar() {
 
       {creating && <ConnectionForm connection={null} onClose={() => setCreating(false)} />}
       {editing && <ConnectionForm connection={editing} onClose={() => setEditing(null)} />}
+      {importing && (
+        <ImportDialog onClose={() => setImporting(false)} onImported={handleImported} />
+      )}
 
       {pendingDelete && (
         <div
