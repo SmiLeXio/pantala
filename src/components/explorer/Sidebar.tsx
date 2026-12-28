@@ -236,7 +236,8 @@ function FilterResults({
           key={key}
           type="button"
           title={entry.path}
-          onClick={() => void openFile(entry.path)}
+          onClick={() => void openFile(entry.path, undefined, { preview: true })}
+          onDoubleClick={() => void openFile(entry.path)}
           onContextMenu={(e) => {
             e.preventDefault();
             onContextMenu({ kind: "file", path: entry.path, root }, e.clientX, e.clientY);

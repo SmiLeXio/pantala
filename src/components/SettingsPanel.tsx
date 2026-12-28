@@ -101,6 +101,23 @@ export function SettingsPanel() {
             编辑器
           </p>
           {numberInput("Tab 宽度", "tabSize", { min: 1, max: 8 })}
+          <label className="flex items-center justify-between gap-4 py-1.5 text-[12px] text-muted">
+            <span>光标样式</span>
+            <select
+              aria-label="光标样式"
+              value={settings.cursorStyle}
+              onChange={(e) =>
+                void updateSettings({ cursorStyle: e.target.value as EditorSettings["cursorStyle"] })
+              }
+              className="h-7 w-36 rounded border border-line bg-bg px-2 text-[12px] text-ink outline-none focus:border-accent/70"
+            >
+              <option value="blink">blink（默认）</option>
+              <option value="smooth">smooth</option>
+              <option value="phase">phase</option>
+              <option value="expand">expand</option>
+              <option value="solid">solid</option>
+            </select>
+          </label>
           {checkbox("显示行号", "lineNumbers")}
           {checkbox("自动换行", "wordWrap")}
           {checkbox("自动保存", "autoSave")}

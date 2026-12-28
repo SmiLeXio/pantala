@@ -283,7 +283,8 @@ export function VirtualTree({
               style={{ ...style, paddingLeft: indent + 18 }}
               title={row.entry.path}
               data-revealed={revealed ? "true" : undefined}
-              onClick={() => void openFile(row.entry.path)}
+              onClick={() => void openFile(row.entry.path, undefined, { preview: true })}
+              onDoubleClick={() => void openFile(row.entry.path)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 onContextMenu(

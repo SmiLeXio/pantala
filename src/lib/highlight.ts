@@ -1,9 +1,9 @@
 /** Lightweight syntax highlighting for read-only diff views, reusing the lazy language packs. */
 
 import type { LanguageSupport } from "@codemirror/language";
-import { classHighlighter, highlightTree } from "@lezer/highlight";
+import { classHighlighter, highlightTree, type Highlighter } from "@lezer/highlight";
 
-import { loadLanguageFor } from "./languages";
+import { isDotenvPath, loadLanguageFor } from "./languages";
 
 function escapeHtml(text: string): string {
   return text
@@ -46,7 +46,10 @@ export async function highlightLines(text: string, path: string): Promise<string
   };
   try {
     const tree = support.language.parser.parse(normalised);
-    highlightTree(tree, classHighlighter, (from, to, classes) => {
+    const highlighter: Highlighter = isDotenvPath(path)
+      ? (await import("./dotenv")).dotenvClassHighlighter
+      : classHighlighter;
+    highlightTree(tree, highlighter, (from, to, classes) => {
       if (from > cursor) append(normalised.slice(cursor, from), null);
       append(normalised.slice(from, to), classes);
       cursor = to;

@@ -2,6 +2,16 @@
 
 export type ThemeMode = "dark" | "light" | "system";
 
+export type CursorStyle = "blink" | "smooth" | "phase" | "expand" | "solid";
+
+export const CURSOR_STYLES: readonly CursorStyle[] = [
+  "blink",
+  "smooth",
+  "phase",
+  "expand",
+  "solid",
+];
+
 export interface EditorSettings {
   theme: ThemeMode;
   fontSize: number;
@@ -9,6 +19,8 @@ export interface EditorSettings {
   tabSize: number;
   lineNumbers: boolean;
   wordWrap: boolean;
+  /** Cursor blink / animation style drawn on the CodeMirror selection layer. */
+  cursorStyle: CursorStyle;
   /** Save the active tab automatically after `autoSaveDelay` ms without edits. */
   autoSave: boolean;
   autoSaveDelay: number;
@@ -28,6 +40,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   tabSize: 2,
   lineNumbers: true,
   wordWrap: false,
+  cursorStyle: "blink",
   autoSave: false,
   autoSaveDelay: 800,
   trimTrailingWhitespace: false,
@@ -75,6 +88,11 @@ export function parseSettings(raw: unknown): EditorSettings {
     typeof data.fontFamily === "string" && data.fontFamily.trim()
       ? data.fontFamily
       : d.fontFamily;
+  const cursorStyle =
+    typeof data.cursorStyle === "string" &&
+    (CURSOR_STYLES as readonly string[]).includes(data.cursorStyle)
+      ? (data.cursorStyle as CursorStyle)
+      : d.cursorStyle;
   const tabSize =
     typeof data.tabSize === "number" && Number.isFinite(data.tabSize)
       ? clamp(Math.round(data.tabSize), 1, 8)
@@ -92,6 +110,7 @@ export function parseSettings(raw: unknown): EditorSettings {
     tabSize,
     lineNumbers: bool("lineNumbers"),
     wordWrap: bool("wordWrap"),
+    cursorStyle,
     autoSave: bool("autoSave"),
     autoSaveDelay,
     trimTrailingWhitespace: bool("trimTrailingWhitespace"),

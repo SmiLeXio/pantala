@@ -372,6 +372,7 @@ export function Editor({ paneId }: { paneId: PaneId }) {
   const dark = useResolvedDark(settings.theme);
 
   const [find, setFind] = useState<FindState>(CLOSED_FIND);
+  const [smoothCursorDim, setSmoothCursorDim] = useState(false);
   const findRef = useRef(find);
   findRef.current = find;
   const settingsRef = useRef(settings);
@@ -402,6 +403,22 @@ export function Editor({ paneId }: { paneId: PaneId }) {
   useEffect(() => {
     applyEditorSettings(settings, dark);
   }, [settings, dark]);
+
+  // The `smooth` cursor style breathes via a CSS opacity transition on the
+  // drawSelection cursor layer; toggle the phase class at a steady cadence.
+  useEffect(() => {
+    if (settings.cursorStyle !== "smooth") {
+      setSmoothCursorDim(false);
+      return;
+    }
+    setSmoothCursorDim(false);
+    let dim = false;
+    const timer = window.setInterval(() => {
+      dim = !dim;
+      setSmoothCursorDim(dim);
+    }, 650);
+    return () => window.clearInterval(timer);
+  }, [settings.cursorStyle]);
 
   // Global Ctrl+F / Ctrl+H request routed to this pane.
   useEffect(() => {
@@ -578,7 +595,11 @@ export function Editor({ paneId }: { paneId: PaneId }) {
 
   return (
     <div
-      className="relative h-full min-h-0 w-full flex-1"
+      className={`pantala-editor relative h-full min-h-0 w-full flex-1 ${
+        smoothCursorDim ? "pantala-cursor-smooth-dim" : ""
+      }`}
+      data-cursor-style={settings.cursorStyle}
+      data-testid="editor-pane"
       style={wrapperStyle}
       onMouseDownCapture={() => {
         const store = useWorkspace.getState();

@@ -36,9 +36,10 @@
 - 无插件市场、无常驻语言服务，干完活随手关掉无负担
 
 ### 编辑
-- CodeMirror 6 内核：JavaScript / TypeScript / JSON / HTML / CSS / Markdown / Python / Rust / C / C++ / Java / SQL / XML / YAML 高亮，按需懒加载
+- CodeMirror 6 内核：JavaScript / TypeScript / JSON / HTML / CSS / Markdown / Python / Rust / C / C++ / Java / SQL / XML / YAML 高亮，按需懒加载；`.env` / `.env.*` / `*.env` 等 dotenv 文件内置专属高亮
 - 查找替换、多光标、列选择、括号匹配与自动闭合、缩进指南
-- 左右分栏（`Ctrl+\`）、标签页拖拽、固定、批量关闭
+- 左右分栏（`Ctrl+\`）、标签页拖拽、固定、批量关闭；预览标签（单击文件树或快速打开临时预览并原地复用，双击 / 编辑 / 保存后固定）
+- 光标样式可选：闪烁 / 平滑呼吸 / 相位 / 扩展 / 常亮，配色自动跟随深色与浅色主题
 - 编码自动识别（UTF-8 / UTF-16 / GBK），保存保持原编码与换行符；`Ctrl+S` 原子写入
 
 ### Git

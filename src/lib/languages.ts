@@ -8,7 +8,25 @@ function extensionOf(path: string): string {
   return dot < 0 ? "" : base.slice(dot + 1).toLowerCase();
 }
 
+/** `.env`, `.env.*`, `*.env`, `.envrc`, `dotenv`, `*.dotenv` and similar files. */
+export function isDotenvPath(path: string): boolean {
+  const base = (path.split(/[\\/]/).pop() ?? "").toLowerCase();
+  if (!base) return false;
+  return (
+    base === ".env" ||
+    base.startsWith(".env.") ||
+    base.endsWith(".env") ||
+    base === ".envrc" ||
+    base.startsWith(".envrc.") ||
+    base === "dotenv" ||
+    base.startsWith("dotenv.") ||
+    base.startsWith("dotenv-") ||
+    base.endsWith(".dotenv")
+  );
+}
+
 export function languageLabel(path: string): string {
+  if (isDotenvPath(path)) return "Dotenv";
   const ext = extensionOf(path);
   const labels: Record<string, string> = {
     js: "JavaScript",
@@ -43,6 +61,10 @@ export function languageLabel(path: string): string {
 }
 
 export async function loadLanguageFor(path: string): Promise<LanguageSupport | null> {
+  if (isDotenvPath(path)) {
+    const { dotenvSupport } = await import("./dotenv");
+    return dotenvSupport();
+  }
   const ext = extensionOf(path);
   switch (ext) {
     case "js":

@@ -292,3 +292,180 @@ body.row-resizing * {
 :root[data-theme="light"] .tok-heading {
   color: #4078f2;
 }
+
+/* ------------------------------------------------------------------------- */
+/* Editor cursor styles (drawSelection cursor layer)                         */
+/* ------------------------------------------------------------------------- */
+
+.pantala-editor .cm-editor .cm-cursor {
+  border-left: 2px solid var(--color-accent);
+  margin-left: -1px;
+  border-radius: 1px;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--color-accent) 45%, transparent);
+  animation: pantala-cursor-in 110ms ease-out;
+}
+
+.pantala-editor .cm-cursorLayer {
+  will-change: opacity;
+}
+
+@keyframes pantala-cursor-in {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pantala-cursor-blink {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  50%,
+  95% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes pantala-cursor-phase {
+  0%,
+  20% {
+    opacity: 1;
+  }
+  45%,
+  65% {
+    opacity: 0.12;
+  }
+  85%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes pantala-cursor-expand {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.45);
+  }
+}
+
+.pantala-editor[data-cursor-style="blink"]
+  .cm-editor.cm-focused
+  > .cm-scroller
+  > .cm-cursorLayer {
+  animation: pantala-cursor-blink 1.15s steps(1, end) infinite !important;
+}
+
+.pantala-editor[data-cursor-style="smooth"]
+  .cm-editor.cm-focused
+  > .cm-scroller
+  > .cm-cursorLayer {
+  animation: none !important;
+  opacity: 1;
+  transition: opacity 300ms ease-in-out;
+}
+
+.pantala-editor[data-cursor-style="smooth"].pantala-cursor-smooth-dim
+  .cm-editor.cm-focused
+  > .cm-scroller
+  > .cm-cursorLayer {
+  opacity: 0.15;
+}
+
+.pantala-editor[data-cursor-style="phase"]
+  .cm-editor.cm-focused
+  > .cm-scroller
+  > .cm-cursorLayer {
+  animation: pantala-cursor-phase 1.35s ease-in-out infinite !important;
+}
+
+.pantala-editor[data-cursor-style="expand"]
+  .cm-editor.cm-focused
+  > .cm-scroller
+  > .cm-cursorLayer {
+  animation: none !important;
+  opacity: 1;
+}
+
+.pantala-editor[data-cursor-style="expand"] .cm-editor .cm-cursor {
+  animation:
+    pantala-cursor-in 110ms ease-out,
+    pantala-cursor-expand 1.2s ease-in-out infinite;
+  transform-origin: 50% 50%;
+}
+
+.pantala-editor[data-cursor-style="solid"]
+  .cm-editor.cm-focused
+  > .cm-scroller
+  > .cm-cursorLayer {
+  animation: none !important;
+  opacity: 1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Dotenv syntax colors (theme-aware via CSS variables)                      */
+/* ------------------------------------------------------------------------- */
+
+:root {
+  --dotenv-comment: var(--color-muted);
+  --dotenv-key: #80cbc4;
+  --dotenv-operator: var(--color-muted);
+  --dotenv-string: #c3e88d;
+  --dotenv-word: var(--color-ink);
+  --dotenv-variable: #89ddff;
+  --dotenv-number: #f78c6c;
+  --dotenv-bool: #c792ea;
+  --dotenv-keyword: #c792ea;
+}
+
+:root[data-theme="light"] {
+  --dotenv-key: #0184bc;
+  --dotenv-string: #50a14f;
+  --dotenv-variable: #4078f2;
+  --dotenv-number: #986801;
+  --dotenv-bool: #a626a4;
+  --dotenv-keyword: #a626a4;
+}
+
+.tok-dotenv-comment {
+  color: var(--dotenv-comment);
+  font-style: italic;
+}
+.tok-dotenv-key {
+  color: var(--dotenv-key);
+  font-weight: 600;
+}
+.tok-dotenv-operator {
+  color: var(--dotenv-operator);
+}
+.tok-dotenv-string {
+  color: var(--dotenv-string);
+}
+.tok-dotenv-word {
+  color: var(--dotenv-word);
+}
+.tok-dotenv-variable {
+  color: var(--dotenv-variable);
+}
+.tok-dotenv-number {
+  color: var(--dotenv-number);
+}
+.tok-dotenv-bool {
+  color: var(--dotenv-bool);
+}
+.tok-dotenv-keyword {
+  color: var(--dotenv-keyword);
+}
+
+/* Preview tabs: italic label + dashed underline to distinguish from normal tabs. */
+[data-testid="file-tab"][data-preview="true"] {
+  border-bottom: 1px dashed color-mix(in srgb, var(--color-muted) 60%, transparent);
+}

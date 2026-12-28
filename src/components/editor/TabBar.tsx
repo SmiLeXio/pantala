@@ -46,6 +46,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
   const requestCloseTab = useWorkspace((s) => s.requestCloseTab);
   const requestCloseTabs = useWorkspace((s) => s.requestCloseTabs);
   const togglePinTab = useWorkspace((s) => s.togglePinTab);
+  const promotePreviewTab = useWorkspace((s) => s.promotePreviewTab);
   const revealInExplorerView = useWorkspace((s) => s.revealInExplorerView);
   const setStatus = useWorkspace((s) => s.setStatus);
   const setActiveTab = useWorkspace((s) => s.setActiveTab);
@@ -248,9 +249,14 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
                 role="tab"
                 aria-selected={active}
                 data-pinned={tab.pinned ? "true" : undefined}
+                data-preview={tab.preview ? "true" : undefined}
                 draggable
-                title={`${tab.path}${tab.pinned ? "\n已固定" : ""}${tab.diskChanged ? "\n磁盘已变更" : ""}${tab.missing ? "\n文件已被删除" : ""}`}
+                title={`${tab.path}${tab.preview ? "\n预览标签（双击固定为普通标签）" : ""}${tab.pinned ? "\n已固定" : ""}${tab.diskChanged ? "\n磁盘已变更" : ""}${tab.missing ? "\n文件已被删除" : ""}`}
                 onClick={() => setActiveTab(tab.id)}
+                onDoubleClick={(e) => {
+                  if ((e.target as HTMLElement).closest("button")) return;
+                  if (tab.preview) promotePreviewTab(tab.id);
+                }}
                 onMouseDown={(e) => {
                   if (e.button === 1) {
                     e.preventDefault();
@@ -301,7 +307,9 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
                     style={{ backgroundColor: project.color }}
                   />
                 )}
-                <span className="max-w-52 truncate">{tab.name}</span>
+                <span className={`max-w-52 truncate ${tab.preview ? "italic" : ""}`}>
+                  {tab.name}
+                </span>
                 {tab.missing && (
                   <span title="文件已被删除" className="text-[11px] font-bold text-red-400">
                     !

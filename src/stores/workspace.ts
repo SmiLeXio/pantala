@@ -68,6 +68,8 @@ export interface Tab {
   pane: PaneId;
   /** Pinned tabs stay at the left of their pane and are skipped by bulk close actions. */
   pinned: boolean;
+  /** Preview tabs are reused by single-click opens and promoted on edit/save/double-click. */
+  preview: boolean;
 }
 
 export interface StatusMessage {
@@ -149,7 +151,9 @@ interface WorkspaceState {
   loadDir: (dir: string) => Promise<void>;
   refreshDir: (dir: string, silent?: boolean) => Promise<void>;
   toggleDir: (dir: string) => void;
-  openFile: (path: string, paneId?: PaneId) => Promise<void>;
+  openFile: (path: string, paneId?: PaneId, options?: { preview?: boolean }) => Promise<void>;
+  /** Turn a preview tab into a regular tab (double-click, pin, etc.). */
+  promotePreviewTab: (id: string) => void;
   setActiveTab: (id: string) => void;
   setActivePane: (pane: PaneId) => void;
   toggleSplit: () => void;
@@ -621,6 +625,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           scrollTop: scrollTops.get(t.id),
           pane: t.pane,
           pinned: t.pinned,
+          preview: t.preview,
         })),
         activePath: tabs.find((t) => t.id === activeTabId)?.path ?? null,
         expanded: Object.keys(expanded).filter((k) => expanded[k]),
@@ -924,6 +929,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           eol: file.eol,
           pane,
           pinned: saved.pinned === true,
+          preview: saved.preview === true,
         });
         pathToTab.push({ path: saved.path, pane, id });
       }
@@ -954,10 +960,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     // Tabs, panes & editing
     // -----------------------------------------------------------------------
 
-    openFile: async (path, targetPane) => {
+    openFile: async (path, targetPane, options) => {
       const startedAt = performance.now();
+      const wantPreview = options?.preview === true;
       const existing = get().tabs.find((t) => normPath(t.path) === normPath(path));
       if (existing) {
+        if (!wantPreview && existing.preview) get().promotePreviewTab(existing.id);
         focusTab(existing.id);
         return;
       }
@@ -986,10 +994,25 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
             eol: file.eol,
             pane,
             pinned: false,
+            preview: wantPreview,
           };
           createdId = tab.id;
+          // Preview opens reuse the existing preview tab slot in this pane;
+          // other opens append a regular tab.
+          let nextTabs: Tab[];
+          if (wantPreview) {
+            const replaceIdx = s.tabs.findIndex(
+              (t) => t.preview && !t.dirty && !t.pinned && t.pane === pane,
+            );
+            nextTabs =
+              replaceIdx >= 0
+                ? s.tabs.map((t, i) => (i === replaceIdx ? tab : t))
+                : [...s.tabs, tab];
+          } else {
+            nextTabs = [...s.tabs, tab];
+          }
           const layout = normalizePanes({
-            tabs: [...s.tabs, tab],
+            tabs: nextTabs,
             paneActive: { ...s.paneActive, [pane]: tab.id },
             splitOpen: s.splitOpen,
             activePane: pane,
@@ -1003,8 +1026,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
             cursor: cursorForTab(layout.activeTabId),
           };
         });
-        if (dupId) focusTab(dupId);
-        else if (createdId) {
+        if (dupId) {
+          if (!wantPreview) {
+            const dupTab = get().tabs.find((t) => t.id === dupId);
+            if (dupTab?.preview) get().promotePreviewTab(dupId);
+          }
+          focusTab(dupId);
+        } else if (createdId) {
           followFileRoot(path);
           get().persist();
           void useGit.getState().refreshForPath(path);
@@ -1013,6 +1041,15 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       } catch (err) {
         get().setStatus({ kind: "error", text: formatError(err) });
       }
+    },
+
+    promotePreviewTab(id) {
+      const tab = get().tabs.find((t) => t.id === id);
+      if (!tab || !tab.preview) return;
+      set((s) => ({
+        tabs: s.tabs.map((t) => (t.id === id ? { ...t, preview: false } : t)),
+      }));
+      get().persist();
     },
 
     setActiveTab(id) {
@@ -1101,7 +1138,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       set((s) => ({
         tabs: s.tabs.map((t) =>
           t.id === id
-            ? { ...t, content, dirty: content !== t.savedContent, deferredContent: false }
+            ? {
+                ...t,
+                content,
+                dirty: content !== t.savedContent,
+                deferredContent: false,
+                preview: false,
+              }
             : t,
         ),
       }));
@@ -1111,11 +1154,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
     markDirty(id) {
       set((s) => ({
-        tabs: s.tabs.map((t) =>
-          t.id === id && (!t.dirty || !t.deferredContent)
-            ? { ...t, dirty: true, deferredContent: true }
-            : t,
-        ),
+        tabs: s.tabs.map((t) => {
+          if (t.id !== id) return t;
+          if (t.dirty && t.deferredContent && !t.preview) return t;
+          return { ...t, dirty: true, deferredContent: true, preview: false };
+        }),
       }));
       if (get().settings.autoSave) scheduleAutoSave(id);
       get().persistSoon();
@@ -1199,7 +1242,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       const s = get();
       const tab = s.tabs.find((t) => t.id === id);
       if (!tab) return;
-      const tabs = s.tabs.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t));
+      const tabs = s.tabs.map((t) =>
+        t.id === id ? { ...t, pinned: !t.pinned, preview: false } : t,
+      );
       const layout = normalizePanes({
         tabs,
         paneActive: s.paneActive,
@@ -1249,6 +1294,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       const { tabs, activeTabId, settings } = get();
       const tab = tabs.find((t) => t.id === activeTabId);
       if (!tab || tab.missing) return;
+      if (tab.preview) get().promotePreviewTab(tab.id);
       if (!tab.dirty && !(settings.trimTrailingWhitespace && hasTrailingWhitespace(tab.content))) {
         return;
       }
@@ -1298,6 +1344,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
               deferredContent: false,
               diskChanged: false,
               missing: false,
+              preview: false,
             };
           }),
         }));

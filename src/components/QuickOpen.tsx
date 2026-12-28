@@ -42,8 +42,17 @@ export function QuickOpen() {
   const activeIdRef = useRef<number | null>(null);
   const nextIdRef = useRef<number>(Date.now() % 1_000_000_000);
   const debounceRef = useRef<number | undefined>(undefined);
+  const pendingClickRef = useRef<number | undefined>(undefined);
+
+  const cancelPendingClick = useCallback(() => {
+    if (pendingClickRef.current) {
+      window.clearTimeout(pendingClickRef.current);
+      pendingClickRef.current = undefined;
+    }
+  }, []);
 
   const close = useCallback(() => {
+    cancelPendingClick();
     if (activeIdRef.current !== null) {
       const id = activeIdRef.current;
       activeIdRef.current = null;
@@ -51,7 +60,7 @@ export function QuickOpen() {
     }
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
     setOpen(false);
-  }, [setOpen]);
+  }, [cancelPendingClick, setOpen]);
 
   // Reset state and focus the input whenever the dialog opens.
   useEffect(() => {
@@ -115,6 +124,7 @@ export function QuickOpen() {
         void cancelQuickSearch(id);
       }
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
+      if (pendingClickRef.current) window.clearTimeout(pendingClickRef.current);
     };
   }, []);
 
@@ -174,10 +184,18 @@ export function QuickOpen() {
     return map;
   }, [roots]);
 
-  const choose = (item: QuickOpenItem | undefined) => {
+  // A single click opens a preview tab. Delaying it briefly lets a double click
+  // cancel the preview open and promote the file to a regular tab instead.
+  const choose = (item: QuickOpenItem | undefined, preview = true, delayMs = 0) => {
     if (!item) return;
-    close();
-    void openFile(item.path);
+    cancelPendingClick();
+    const run = () => {
+      pendingClickRef.current = undefined;
+      close();
+      void openFile(item.path, undefined, preview ? { preview: true } : undefined);
+    };
+    if (delayMs > 0) pendingClickRef.current = window.setTimeout(run, delayMs);
+    else run();
   };
 
   useEffect(() => {
@@ -245,8 +263,10 @@ export function QuickOpen() {
                   key={item.path}
                   type="button"
                   data-index={index}
+                  data-testid="quick-open-item"
                   onMouseEnter={() => setSelected(index)}
-                  onClick={() => choose(item)}
+                  onClick={() => choose(item, true, 220)}
+                  onDoubleClick={() => choose(item, false, 0)}
                   title={item.path}
                   className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] ${
                     index === selected ? "bg-line text-ink" : "text-muted hover:bg-panel"
