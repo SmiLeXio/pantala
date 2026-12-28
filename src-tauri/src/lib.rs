@@ -11,9 +11,9 @@ use commands::fs::{
 use commands::git::{
     git_abort_operation, git_apply_patch, git_branches, git_change_stats, git_checkout, git_commit,
     git_commit_files, git_create_branch, git_delete_branch, git_diff, git_discard, git_fetch,
-    git_file_pair, git_find_repo, git_ignore_path, git_log, git_pull, git_push, git_rename_branch,
-    git_stage, git_status, git_unstage, git_worktree_add, git_worktree_prune, git_worktree_remove,
-    git_worktrees,
+    git_file_pair, git_find_repo, git_ignore_path, git_log, git_merge, git_pull, git_push,
+    git_rename_branch, git_stage, git_status, git_unstage, git_worktree_add, git_worktree_prune,
+    git_worktree_remove, git_worktrees,
 };
 use commands::search::{cancel_search, search_content, search_files, SearchState};
 use commands::terminal::{terminal_close, terminal_open, terminal_resize, terminal_write, TerminalState};
@@ -67,6 +67,7 @@ pub fn run() {
             git_worktree_add,
             git_worktree_remove,
             git_worktree_prune,
+            git_merge,
             git_checkout,
             git_create_branch,
             git_rename_branch,

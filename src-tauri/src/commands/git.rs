@@ -74,6 +74,23 @@ pub struct GitWorktree {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GitMergeResult {
+    /// `success`, `conflict`, or `failed`.
+    pub status: String,
+    pub message: String,
+    /// Source local branch name that was merged into the current branch.
+    pub branch: String,
+    pub fast_forward: bool,
+    pub up_to_date: bool,
+    /// In-progress repository operation after the command (e.g. `merge` on conflict).
+    pub operation: Option<String>,
+    /// Conflicted file paths relative to the repository root (empty unless status is `conflict`).
+    pub conflicted: Vec<String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GitCommit {
     pub hash: String,
     pub short_hash: String,
@@ -249,11 +266,24 @@ fn combined_output(out: &GitOutput) -> String {
     parts.join("\n")
 }
 
+fn repo_git_dir(repo: &str) -> Option<std::path::PathBuf> {
+    if let Ok(repository) = Repository::open(repo) {
+        let git_dir = repository.path().to_path_buf();
+        if git_dir.is_dir() {
+            return Some(git_dir);
+        }
+    }
+    let fallback = Path::new(repo).join(".git");
+    fallback.is_dir().then_some(fallback)
+}
+
 fn detect_operation(repo: &str) -> Option<String> {
-    let git_dir = Path::new(repo).join(".git");
+    // `Repository::open` resolves linked worktrees (where `.git` is a file) to
+    // the real gitdir, so merge/rebase state is detected there too.
+    let git_dir = repo_git_dir(repo)?;
     if git_dir.join("MERGE_HEAD").exists() {
         Some("merge".to_string())
-    } else if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
+    } else if git_dir.join("rebase-merge").is_dir() || git_dir.join("rebase-apply").is_dir() {
         Some("rebase".to_string())
     } else if git_dir.join("CHERRY_PICK_HEAD").exists() {
         Some("cherry-pick".to_string())
@@ -581,6 +611,158 @@ pub async fn git_abort_operation(repo: String) -> Result<String, AppError> {
     };
     git_ok(&repo, &[label, "--abort"], action)?;
     Ok(msg.to_string())
+}
+
+fn head_commit_id(repo: &str) -> Option<String> {
+    if !has_head(repo) {
+        return None;
+    }
+    run_git(repo, &["rev-parse", "--verify", "-q", "HEAD"])
+        .ok()
+        .filter(|out| out.ok)
+        .map(|out| out.stdout.trim().to_string())
+        .filter(|id| !id.is_empty())
+}
+
+/// Merge a local branch into the current branch using `git merge --no-edit`
+/// (system `git`; `run_raw` already sets `GIT_MERGE_AUTOEDIT=no`).
+///
+/// Merge conflicts are a normal outcome and return `status: "conflict"` with
+/// the conflicted file list and `operation: "merge"` instead of an error, so
+/// the frontend can show the conflict UI and keep `git_abort_operation` usable.
+#[tauri::command]
+pub async fn git_merge(repo: String, branch: String) -> Result<GitMergeResult, AppError> {
+    let branch = validate_branch_name(&branch)?;
+    if branch == "HEAD" {
+        return Err(GitError::new("只能合并本地分支"));
+    }
+    if !local_branch_exists(&repo, &branch) {
+        let msg = format!("只能合并本地分支：未找到本地分支「{}」", branch);
+        return Err(GitError::new(&msg));
+    }
+    let current = run_git(&repo, &["symbolic-ref", "--short", "-q", "HEAD"])?;
+    if !current.ok || current.stdout.trim().is_empty() {
+        return Err(GitError::new("当前不在任何分支上，无法合并"));
+    }
+    let current_branch = current.stdout.trim().to_string();
+    if current_branch == branch {
+        return Err(GitError::new("不能将分支合并到它自身"));
+    }
+    if let Some(op) = detect_operation(&repo) {
+        let label = match op.as_str() {
+            "merge" => "合并",
+            "rebase" => "变基",
+            "cherry-pick" => "拣选",
+            _ => "操作",
+        };
+        return Err(AppError {
+            code: "git.operation_in_progress".to_string(),
+            message: format!("当前有进行中的{}，请先完成或放弃后再合并", label),
+            detail: None,
+        });
+    }
+    if worktree_dirty(&repo)? {
+        return Err(AppError {
+            code: "git.merge_dirty".to_string(),
+            message: "工作区有未提交的更改，请先提交或暂存后再合并".to_string(),
+            detail: None,
+        });
+    }
+
+    let before = head_commit_id(&repo);
+    let out = run_git(&repo, &["merge", "--no-edit", &branch])?;
+    let detail = {
+        let text = combined_output(&out);
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    };
+
+    if out.ok {
+        let after = head_commit_id(&repo);
+        let up_to_date = before.is_some() && before == after;
+        let parent_count = run_git(&repo, &["rev-list", "--parents", "-n", "1", "HEAD"])
+            .ok()
+            .filter(|o| o.ok)
+            .map(|o| {
+                o.stdout
+                    .split_whitespace()
+                    .count()
+                    .saturating_sub(1)
+            })
+            .unwrap_or(0);
+        let fast_forward = !up_to_date && after.is_some() && parent_count <= 1;
+        let message = if up_to_date {
+            format!("当前分支已包含分支 {}，无需合并", branch)
+        } else if fast_forward {
+            format!("已快进合并分支 {}", branch)
+        } else {
+            format!("已将分支 {} 合并到当前分支", branch)
+        };
+        return Ok(GitMergeResult {
+            status: "success".to_string(),
+            message,
+            branch,
+            fast_forward,
+            up_to_date,
+            operation: detect_operation(&repo),
+            conflicted: Vec::new(),
+            detail,
+        });
+    }
+
+    if detect_operation(&repo).as_deref() == Some("merge") {
+        let mut conflicted: Vec<String> = match status_entries(&repo) {
+            Ok((_, _, _, entries)) => entries.into_iter().map(|entry| entry.path).collect(),
+            Err(_) => Vec::new(),
+        };
+        if conflicted.is_empty() {
+            if let Ok(diff) = run_git(&repo, &["diff", "--name-only", "--diff-filter=U"]) {
+                if diff.ok {
+                    conflicted = diff
+                        .stdout
+                        .lines()
+                        .map(str::trim)
+                        .filter(|line| !line.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                }
+            }
+        }
+        conflicted.sort();
+        let message = if conflicted.is_empty() {
+            format!("合并分支 {} 时发生冲突，请解决冲突后提交", branch)
+        } else {
+            format!(
+                "合并分支 {} 时发生冲突（{} 个冲突文件），请解决后提交",
+                branch,
+                conflicted.len()
+            )
+        };
+        return Ok(GitMergeResult {
+            status: "conflict".to_string(),
+            message,
+            branch,
+            fast_forward: false,
+            up_to_date: false,
+            operation: Some("merge".to_string()),
+            conflicted,
+            detail,
+        });
+    }
+
+    Ok(GitMergeResult {
+        status: "failed".to_string(),
+        message: format!("合并分支 {} 失败", branch),
+        branch,
+        fast_forward: false,
+        up_to_date: false,
+        operation: detect_operation(&repo),
+        conflicted: Vec::new(),
+        detail,
+    })
 }
 
 #[tauri::command]

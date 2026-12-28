@@ -255,6 +255,20 @@ export const gitWorktreeRemove = (repo: string, path: string, force = false) =>
 export const gitWorktreePrune = (repo: string) =>
   invoke<GitWorktree[]>("git_worktree_prune", { repo });
 
+export interface GitMergeResult {
+  status: "success" | "conflict" | "failed";
+  message: string;
+  branch: string;
+  fastForward: boolean;
+  upToDate: boolean;
+  operation: string | null;
+  conflicted: string[];
+  detail: string | null;
+}
+
+export const gitMerge = (repo: string, branch: string) =>
+  invoke<GitMergeResult>("git_merge", { repo, branch });
+
 export const gitCheckout = (repo: string, name: string, dirtyMode?: "carry" | "stash") =>
   invoke<string>("git_checkout", { repo, name, dirtyMode: dirtyMode ?? null });
 

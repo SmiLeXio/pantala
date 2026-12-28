@@ -12,6 +12,7 @@ import {
   Delete02Icon,
   FolderGit2Icon,
   GitBranchIcon,
+  GitMergeIcon,
   PencilEdit02Icon,
   PlusSignIcon,
   Search01Icon,
@@ -66,6 +67,23 @@ interface PendingWorktreeRemove {
   error: string | null;
 }
 
+interface BranchMenuState {
+  x: number;
+  y: number;
+  name: string;
+}
+
+interface PendingMerge {
+  source: string;
+  target: string;
+}
+
+interface MergeBlocked {
+  source: string;
+  target: string;
+  count: number;
+}
+
 function normPath(path: string): string {
   return path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
@@ -114,6 +132,7 @@ export function BranchPanel() {
   const createWorktree = useGit((s) => s.createWorktree);
   const removeWorktree = useGit((s) => s.removeWorktree);
   const pruneWorktrees = useGit((s) => s.pruneWorktrees);
+  const mergeBranch = useGit((s) => s.mergeBranch);
 
   const [filter, setFilter] = useState("");
   const [createMode, setCreateMode] = useState<CreateMode>(null);
@@ -123,6 +142,9 @@ export function BranchPanel() {
   const [pendingCheckout, setPendingCheckout] = useState<{ name: string } | null>(null);
   const [wtMenu, setWtMenu] = useState<WorktreeMenuState | null>(null);
   const [pendingRemove, setPendingRemove] = useState<PendingWorktreeRemove | null>(null);
+  const [branchMenu, setBranchMenu] = useState<BranchMenuState | null>(null);
+  const [pendingMerge, setPendingMerge] = useState<PendingMerge | null>(null);
+  const [mergeBlocked, setMergeBlocked] = useState<MergeBlocked | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -137,6 +159,9 @@ export function BranchPanel() {
     setPendingCheckout(null);
     setWtMenu(null);
     setPendingRemove(null);
+    setBranchMenu(null);
+    setPendingMerge(null);
+    setMergeBlocked(null);
     setLocalError(null);
     clearNotice();
     if (repo) {
@@ -151,7 +176,10 @@ export function BranchPanel() {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (wtMenu) setWtMenu(null);
+      if (branchMenu) setBranchMenu(null);
+      else if (mergeBlocked) setMergeBlocked(null);
+      else if (pendingMerge) setPendingMerge(null);
+      else if (wtMenu) setWtMenu(null);
       else if (pendingRemove) setPendingRemove(null);
       else if (pendingCheckout) setPendingCheckout(null);
       else if (pendingDelete) setPendingDelete(null);
@@ -166,6 +194,9 @@ export function BranchPanel() {
   }, [
     open,
     createMode,
+    branchMenu,
+    mergeBlocked,
+    pendingMerge,
     wtMenu,
     pendingRemove,
     pendingCheckout,
@@ -201,6 +232,34 @@ export function BranchPanel() {
       window.removeEventListener("blur", onClose);
     };
   }, [wtMenu]);
+
+  useEffect(() => {
+    if (!branchMenu) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (target && typeof target.closest === "function" && target.closest('[data-testid="branch-menu"]')) {
+        return;
+      }
+      setBranchMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setBranchMenu(null);
+      }
+    };
+    const onClose = () => setBranchMenu(null);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", onClose);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", onClose);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [branchMenu]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -392,6 +451,55 @@ export function BranchPanel() {
       kind: "info",
       text: `${result.message}${suffix}`,
     });
+  };
+
+  const requestMergeBranch = (source: string, target: string) => {
+    setBranchMenu(null);
+    setLocalError(null);
+    if (!repo || !target || isDetached || source === target) return;
+    if (status?.operation) {
+      setLocalError("当前有进行中的合并、变基或挑选操作，请先完成或放弃后再合并。");
+      return;
+    }
+    if (dirtyCount > 0) {
+      setMergeBlocked({ source, target, count: dirtyCount });
+      return;
+    }
+    setPendingMerge({ source, target });
+  };
+
+  const confirmMerge = async () => {
+    if (!repo || !pendingMerge) return;
+    const { source, target } = pendingMerge;
+    const outcome = await mergeBranch(repo, source);
+    if (!outcome.ok) {
+      setPendingMerge(null);
+      if (outcome.code === "git.merge_dirty") {
+        setMergeBlocked({ source, target, count: dirtyCount || 1 });
+      } else {
+        setLocalError(outcome.text);
+      }
+      return;
+    }
+    const result = outcome.result;
+    setPendingMerge(null);
+    setLocalError(null);
+    const ws = useWorkspace.getState();
+    if (result.status === "success") {
+      setBranchPanelOpen(false);
+      ws.setStatus({ kind: "info", text: result.message });
+      return;
+    }
+    if (result.status === "conflict") {
+      setBranchPanelOpen(false);
+      if (!useWorkspace.getState().sidebarVisible) useWorkspace.getState().toggleSidebar();
+      const git = useGit.getState();
+      git.setSidebarMode("git");
+      git.setGitView("changes");
+      useWorkspace.getState().setStatus({ kind: "error", text: result.message });
+      return;
+    }
+    setLocalError(result.detail ? `${result.message}（${result.detail}）` : result.message);
   };
 
   // -----------------------------------------------------------------------
@@ -955,6 +1063,18 @@ export function BranchPanel() {
                     <div
                       key={item.key}
                       data-palette-index={index}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        if (b.remote || b.current || isDetached || !currentBranch) return;
+                        e.stopPropagation();
+                        setWtMenu(null);
+                        setBranchMenu({
+                          x: Math.max(8, Math.min(e.clientX, window.innerWidth - 184)),
+                          y: Math.max(8, Math.min(e.clientY, window.innerHeight - 48)),
+                          name: b.name,
+                        });
+                        setLocalError(null);
+                      }}
                       className={`group flex items-center gap-1 rounded-md transition-colors ${rowTone(index)}`}
                     >
                       <button
@@ -1005,6 +1125,18 @@ export function BranchPanel() {
                           </span>
                         </span>
                       </button>
+                      {!b.remote && !b.current && !isDetached && !!currentBranch && (
+                        <button
+                          type="button"
+                          data-testid="branch-merge"
+                          aria-label={`合并分支 ${b.name} 到当前分支`}
+                          title={`合并到当前分支 ${currentBranch}`}
+                          onClick={() => requestMergeBranch(b.name, currentBranch)}
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted opacity-0 group-hover:opacity-100 hover:bg-panel hover:text-ink focus-visible:opacity-100"
+                        >
+                          <UiIcon icon={GitMergeIcon} size={14} strokeWidth={1.6} />
+                        </button>
+                      )}
                       {!b.remote && !usedByName && (
                         <button
                           type="button"
@@ -1186,6 +1318,119 @@ export function BranchPanel() {
                 className="rounded bg-accent px-3 py-1 font-medium text-[#1a1405] hover:bg-accent-2 disabled:opacity-60"
               >
                 携带改动切换
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {branchMenu && (
+        <div
+          role="menu"
+          aria-label="分支菜单"
+          data-testid="branch-menu"
+          onMouseDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+          style={{ left: branchMenu.x, top: branchMenu.y }}
+          className="fixed z-[85] w-44 overflow-hidden rounded-lg border border-line bg-panel-2 p-1 shadow-2xl"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="branch-menu-merge"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => requestMergeBranch(branchMenu.name, currentBranch)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-ink hover:bg-ink/5"
+          >
+            <UiIcon icon={GitMergeIcon} size={14} strokeWidth={1.6} />
+            <span>合并到当前分支</span>
+          </button>
+        </div>
+      )}
+
+      {pendingMerge && (
+        <div
+          data-testid="merge-confirm-dialog"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50"
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            if (!busy) setPendingMerge(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="合并分支"
+            className="w-96 rounded-lg border border-line bg-panel-2 p-4 shadow-xl"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <p className="text-sm font-medium text-ink">合并分支</p>
+            <p className="mt-2 text-xs leading-relaxed text-muted">
+              确定从分支
+              <span data-testid="merge-source" className="mx-1 font-medium text-accent-2">
+                {pendingMerge.source}
+              </span>
+              合并到当前分支
+              <span data-testid="merge-target" className="mx-1 font-medium text-accent-2">
+                {pendingMerge.target}
+              </span>
+              吗？
+            </p>
+            <p className="mt-2 text-[11px] leading-relaxed text-muted">
+              将执行 git merge --no-edit；若产生冲突会进入合并状态，你可以解决冲突后提交，或放弃合并。
+            </p>
+            <div className="mt-4 flex justify-end gap-2 text-[12px]">
+              <button
+                type="button"
+                disabled={!!busy}
+                onClick={() => setPendingMerge(null)}
+                className="rounded border border-line px-3 py-1 text-muted hover:bg-panel hover:text-ink disabled:opacity-60"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                data-testid="merge-confirm"
+                disabled={!!busy}
+                onClick={() => void confirmMerge()}
+                className="rounded bg-accent px-3 py-1 font-medium text-[#1a1405] hover:bg-accent-2 disabled:opacity-60"
+              >
+                合并
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mergeBlocked && (
+        <div
+          data-testid="merge-dirty-dialog"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50"
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            setMergeBlocked(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="工作区有未提交的更改"
+            className="w-96 rounded-lg border border-line bg-panel-2 p-4 shadow-xl"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <p className="text-sm font-medium text-ink">工作区有未提交的更改</p>
+            <p className="mt-2 text-xs leading-relaxed text-muted">
+              合并分支「{mergeBlocked.source}」到「{mergeBlocked.target}」前，请先提交或 stash 当前{" "}
+              {mergeBlocked.count} 个文件的未提交更改，以免合并覆盖或混杂你的改动。
+            </p>
+            <div className="mt-4 flex justify-end gap-2 text-[12px]">
+              <button
+                type="button"
+                data-testid="merge-dirty-dismiss"
+                onClick={() => setMergeBlocked(null)}
+                className="rounded bg-accent px-3 py-1 font-medium text-[#1a1405] hover:bg-accent-2"
+              >
+                知道了
               </button>
             </div>
           </div>

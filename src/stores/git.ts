@@ -15,6 +15,7 @@ import {
   gitFindRepo,
   gitIgnorePath,
   gitLog,
+  gitMerge,
   gitPull,
   gitPush,
   gitRenameBranch,
@@ -32,6 +33,7 @@ import {
   type GitChange,
   type GitCommit,
   type GitDiffMode,
+  type GitMergeResult,
   type GitRepoStatus,
   type GitWorktree,
 } from "../lib/tauri";
@@ -68,6 +70,15 @@ export type WorktreeRemoveOutcome =
   | { ok: true; message: string }
   | { ok: false; code: string; text: string };
 
+export interface GitToast {
+  kind: "info" | "error";
+  text: string;
+}
+
+export type MergeOutcome =
+  | { ok: true; result: GitMergeResult }
+  | { ok: false; code: string; text: string };
+
 interface GitState {
   repos: Record<string, GitRepoStatus>;
   rootRepos: Record<string, string>;
@@ -88,6 +99,7 @@ interface GitState {
   worktreesRepo: string | null;
   busy: string | null;
   notice: GitNotice | null;
+  toast: GitToast | null;
 
   discover: (rootPaths: string[]) => Promise<void>;
   refresh: (repo?: string) => Promise<void>;
@@ -121,6 +133,11 @@ interface GitState {
   removeWorktree: (repo: string, path: string, force?: boolean) => Promise<WorktreeRemoveOutcome>;
   /** Prune stale worktree records and refresh the worktree list. */
   pruneWorktrees: (repo: string) => Promise<boolean>;
+  /** Merge a local branch into the current branch and refresh status/log. */
+  mergeBranch: (repo: string, branch: string) => Promise<MergeOutcome>;
+  /** Show a transient floating toast notification. */
+  showToast: (toast: GitToast) => void;
+  clearToast: () => void;
   stage: (repo: string, paths: string[]) => Promise<boolean>;
   unstage: (repo: string, paths: string[]) => Promise<boolean>;
   discard: (repo: string, paths: string[]) => Promise<boolean>;
@@ -178,6 +195,13 @@ function setNotice(set: (partial: Partial<GitState>) => void, notice: GitNotice)
   }
 }
 
+let toastTimer: number | undefined;
+function pushToast(set: (partial: Partial<GitState>) => void, toast: GitToast) {
+  set({ toast });
+  if (toastTimer) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => set({ toast: null }), toast.kind === "error" ? 6000 : 4000);
+}
+
 export const useGit = create<GitState>((set, get) => {
   const op = async (label: string, fn: () => Promise<string | void>): Promise<boolean> => {
     set({ busy: label });
@@ -230,6 +254,7 @@ export const useGit = create<GitState>((set, get) => {
     worktreesRepo: null,
     busy: null,
     notice: null,
+    toast: null,
 
     async discover(rootPaths) {
       const pairs: [string, string][] = [];
@@ -632,6 +657,64 @@ export const useGit = create<GitState>((set, get) => {
         await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().refreshLog(repo)]);
         return msg;
       });
+    },
+
+    async mergeBranch(repo, branch) {
+      set({ busy: "合并分支" });
+      try {
+        const result = await gitMerge(repo, branch);
+        await Promise.all([
+          refreshRepo(repo),
+          get().loadBranches(repo),
+          get().loadWorktrees(repo),
+          get().refreshLog(repo),
+        ]);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
+        if (result.status === "success") {
+          setNotice(set, { kind: "info", text: result.message });
+          pushToast(set, { kind: "info", text: result.message });
+        } else if (result.status === "conflict") {
+          const text =
+            result.conflicted.length > 0
+              ? `${result.message}：${result.conflicted.join("、")}`
+              : result.message;
+          setNotice(set, { kind: "error", text });
+          pushToast(set, { kind: "error", text: result.message });
+        } else {
+          const text = result.detail ? `${result.message}（${result.detail}）` : result.message;
+          setNotice(set, { kind: "error", text });
+          pushToast(set, { kind: "error", text });
+        }
+        return { ok: true, result };
+      } catch (err) {
+        const appErr = err as Partial<AppError> | null;
+        const code = appErr && typeof appErr.code === "string" ? appErr.code : "";
+        const text = formatError(err);
+        if (code === "git.merge_dirty") {
+          set({ notice: null });
+        } else {
+          setNotice(set, { kind: "error", text });
+          pushToast(set, { kind: "error", text });
+        }
+        await Promise.all([
+          refreshRepo(repo),
+          get().loadBranches(repo),
+          get().refreshLog(repo),
+        ]);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
+        return { ok: false, code, text };
+      } finally {
+        set({ busy: null });
+      }
+    },
+
+    showToast(toast) {
+      pushToast(set, toast);
+    },
+
+    clearToast() {
+      if (toastTimer) window.clearTimeout(toastTimer);
+      set({ toast: null });
     },
 
     async abortOperation(repo) {

@@ -25,6 +25,7 @@ import { SearchPanel } from "../components/SearchPanel";
 import { SettingsPanel } from "../components/SettingsPanel";
 import { ShortcutsPanel } from "../components/ShortcutsPanel";
 import { StatusBar } from "../components/StatusBar";
+import { GitToast } from "../components/GitToast";
 import { TerminalDock } from "../components/terminal/TerminalDock";
 import { TitleBar, WindowResizeHandles } from "../components/TitleBar";
 import type { PaneId } from "../lib/editorStates";
@@ -475,6 +476,7 @@ export default function App() {
         </div>
       </div>
       <StatusBar />
+      <GitToast />
       {quickOpenOpen && <QuickOpen />}
       {commandPaletteOpen && <CommandPalette />}
       {settingsOpen && <SettingsPanel />}
