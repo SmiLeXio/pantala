@@ -41,6 +41,9 @@ import {
 
 export type { PaneId };
 
+/** Markdown rendering mode per tab: source editor, readable view, or side-by-side split. */
+export type MarkdownViewMode = "source" | "read" | "split";
+
 export interface RootFolder {
   path: string;
   name: string;
@@ -124,6 +127,8 @@ interface WorkspaceState {
   pendingCloseQueue: string[];
   revealRequest: { path: string; seq: number } | null;
   findRequest: FindRequest | null;
+  /** Per-tab Markdown view mode (missing / "source" = normal editor). */
+  markdownModes: Record<string, MarkdownViewMode>;
   shortcutsOpen: boolean;
   perfOpen: boolean;
 
@@ -135,6 +140,7 @@ interface WorkspaceState {
   setCommandPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setGotoOpen: (open: boolean) => void;
+  setMarkdownMode: (tabId: string, mode: MarkdownViewMode) => void;
   setShortcutsOpen: (open: boolean) => void;
   setPerfOpen: (open: boolean) => void;
   saveAll: () => Promise<void>;
@@ -444,6 +450,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     pendingCloseQueue: [],
     revealRequest: null,
     findRequest: null,
+    markdownModes: {},
     shortcutsOpen: false,
     perfOpen: isPerfRequested(),
 
@@ -553,6 +560,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
     setGotoOpen(open) {
       set({ gotoOpen: open });
+    },
+
+    setMarkdownMode(tabId, mode) {
+      set((s) => ({
+        markdownModes: { ...s.markdownModes, [tabId]: mode },
+      }));
     },
 
     setShortcutsOpen(open) {

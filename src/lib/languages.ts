@@ -25,6 +25,10 @@ export function isDotenvPath(path: string): boolean {
   );
 }
 
+export function isMarkdownPath(path: string): boolean {
+  return /^(?:md|markdown|mdown|mkd|mdx)$/.test(extensionOf(path));
+}
+
 export function languageLabel(path: string): string {
   if (isDotenvPath(path)) return "Dotenv";
   const ext = extensionOf(path);
@@ -41,6 +45,9 @@ export function languageLabel(path: string): string {
     css: "CSS",
     md: "Markdown",
     markdown: "Markdown",
+    mdown: "Markdown",
+    mkd: "Markdown",
+    mdx: "Markdown",
     py: "Python",
     pyw: "Python",
     rs: "Rust",
@@ -99,7 +106,10 @@ export async function loadLanguageFor(path: string): Promise<LanguageSupport | n
       return css();
     }
     case "md":
-    case "markdown": {
+    case "markdown":
+    case "mdown":
+    case "mkd":
+    case "mdx": {
       const { markdown } = await import("@codemirror/lang-markdown");
       return markdown();
     }

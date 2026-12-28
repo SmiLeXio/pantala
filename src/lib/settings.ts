@@ -21,6 +21,8 @@ export interface EditorSettings {
   wordWrap: boolean;
   /** Cursor blink / animation style drawn on the CodeMirror selection layer. */
   cursorStyle: CursorStyle;
+  /** Smoothly slide the caret between positions while typing / moving. Default on. */
+  cursorSmoothCaretAnimation: boolean;
   /** Save the active tab automatically after `autoSaveDelay` ms without edits. */
   autoSave: boolean;
   autoSaveDelay: number;
@@ -41,6 +43,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   lineNumbers: true,
   wordWrap: false,
   cursorStyle: "blink",
+  cursorSmoothCaretAnimation: true,
   autoSave: false,
   autoSaveDelay: 800,
   trimTrailingWhitespace: false,
@@ -111,6 +114,7 @@ export function parseSettings(raw: unknown): EditorSettings {
     lineNumbers: bool("lineNumbers"),
     wordWrap: bool("wordWrap"),
     cursorStyle,
+    cursorSmoothCaretAnimation: bool("cursorSmoothCaretAnimation"),
     autoSave: bool("autoSave"),
     autoSaveDelay,
     trimTrailingWhitespace: bool("trimTrailingWhitespace"),

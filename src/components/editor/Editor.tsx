@@ -49,7 +49,7 @@ import {
   type PaneId,
 } from "../../lib/editorStates";
 import { indentGuides } from "../../lib/indentGuides";
-import { loadLanguageFor } from "../../lib/languages";
+import { loadLanguageFor, isMarkdownPath } from "../../lib/languages";
 import {
   EMPTY_SEARCH,
   searchField,
@@ -59,8 +59,9 @@ import {
 } from "../../lib/search";
 import type { EditorSettings } from "../../lib/settings";
 import { useResolvedDark } from "../../lib/theme";
-import { useWorkspace } from "../../stores/workspace";
+import { useWorkspace, type MarkdownViewMode } from "../../stores/workspace";
 import { FindBar } from "./FindBar";
+import { MarkdownPreview } from "./MarkdownPreview";
 
 /** Tab ids for which a language load has already been kicked off. */
 const languageRequested = new Set<string>();
@@ -366,6 +367,24 @@ export function Editor({ paneId }: { paneId: PaneId }) {
   const viewRef = useRef<EditorView | null>(null);
   const settings = useWorkspace((s) => s.settings);
   const paneTabId = useWorkspace((s) => s.paneActive[paneId]);
+  const markdownPath = useWorkspace((s) => {
+    const id = s.paneActive[paneId];
+    const tab = id ? s.tabs.find((t) => t.id === id) : undefined;
+    return tab && isMarkdownPath(tab.path) ? tab.path : null;
+  });
+  const markdownContent = useWorkspace((s) => {
+    const id = s.paneActive[paneId];
+    if (!id) return null;
+    const tab = s.tabs.find((t) => t.id === id);
+    return tab && isMarkdownPath(tab.path) ? tab.content : null;
+  });
+  const markdownMode = useWorkspace((s) => {
+    const id = s.paneActive[paneId];
+    return id ? (s.markdownModes[id] ?? "source") : "source";
+  });
+  const setMarkdownMode = useWorkspace((s) => s.setMarkdownMode);
+  const isMarkdown = markdownPath !== null;
+  const activeMarkdownMode: MarkdownViewMode = isMarkdown ? markdownMode : "source";
   const tabIdsKey = useWorkspace((s) => s.tabs.map((t) => t.id).join("\n"));
   const reloadToken = useWorkspace((s) => s.reloadToken);
   const findRequest = useWorkspace((s) => s.findRequest);
@@ -379,6 +398,8 @@ export function Editor({ paneId }: { paneId: PaneId }) {
   settingsRef.current = settings;
   const darkRef = useRef(dark);
   darkRef.current = dark;
+  const markdownReadRef = useRef(false);
+  markdownReadRef.current = isMarkdown && activeMarkdownMode === "read";
   const seenFindSeq = useRef(0);
 
   // Create this pane's EditorView once.
@@ -403,6 +424,23 @@ export function Editor({ paneId }: { paneId: PaneId }) {
   useEffect(() => {
     applyEditorSettings(settings, dark);
   }, [settings, dark]);
+
+  // Markdown read view hides the CodeMirror host; blur it while hidden and
+  // re-measure / refocus when returning to the source or split view.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (isMarkdown && activeMarkdownMode === "read") {
+      view.contentDOM.blur();
+      return;
+    }
+    const raf = requestAnimationFrame(() => {
+      view.requestMeasure();
+      const store = useWorkspace.getState();
+      if (store.activePane === paneId) view.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isMarkdown, activeMarkdownMode, paneId]);
 
   // The `smooth` cursor style breathes via a CSS opacity transition on the
   // drawSelection cursor layer; toggle the phase class at a steady cadence.
@@ -576,7 +614,7 @@ export function Editor({ paneId }: { paneId: PaneId }) {
         });
     }
 
-    if (store.activePane === paneId) view.focus();
+    if (store.activePane === paneId && !markdownReadRef.current) view.focus();
     return () => cancelAnimationFrame(raf);
   }, [paneTabId, reloadToken]);
 
@@ -599,6 +637,7 @@ export function Editor({ paneId }: { paneId: PaneId }) {
         smoothCursorDim ? "pantala-cursor-smooth-dim" : ""
       }`}
       data-cursor-style={settings.cursorStyle}
+      data-smooth-caret={settings.cursorSmoothCaretAnimation ? "true" : "false"}
       data-testid="editor-pane"
       style={wrapperStyle}
       onMouseDownCapture={() => {
@@ -606,7 +645,70 @@ export function Editor({ paneId }: { paneId: PaneId }) {
         if (store.activePane !== paneId) store.setActivePane(paneId);
       }}
     >
-      <div ref={containerRef} className="h-full w-full overflow-hidden" />
+      <div className="flex h-full min-h-0 w-full">
+        <div
+          ref={containerRef}
+          className={`min-h-0 overflow-hidden ${
+            activeMarkdownMode === "read"
+              ? "hidden"
+              : activeMarkdownMode === "split"
+                ? "h-full min-w-0 flex-1"
+                : "h-full w-full"
+          }`}
+        />
+        {isMarkdown && activeMarkdownMode === "read" && (
+          <div
+            className="h-full min-h-0 min-w-0 flex-1"
+            data-testid="markdown-read-view"
+          >
+            <MarkdownPreview content={markdownContent ?? ""} mode="read" />
+          </div>
+        )}
+        {isMarkdown && activeMarkdownMode === "split" && (
+          <div
+            className="h-full min-h-0 min-w-0 flex-1 border-l border-line"
+            data-testid="markdown-split-view"
+          >
+            <MarkdownPreview content={markdownContent ?? ""} mode="split" />
+          </div>
+        )}
+      </div>
+      {isMarkdown && paneTabId && (
+        <div
+          role="group"
+          aria-label="Markdown 视图模式"
+          data-testid="markdown-mode-bar"
+          className="absolute top-2 right-3 z-20 flex items-center gap-0.5 rounded-md border border-line bg-panel-2/95 p-0.5 shadow-lg backdrop-blur-sm"
+        >
+          {(
+            [
+              { id: "source", label: "源码", title: "Markdown 源码模式" },
+              { id: "read", label: "阅读", title: "Markdown 阅读模式（悬停显示源码）" },
+              { id: "split", label: "对照", title: "Markdown 对照模式（左源码右预览）" },
+            ] as const
+          ).map((item) => {
+            const selected = activeMarkdownMode === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={selected}
+                aria-label={`Markdown ${item.label}模式`}
+                title={item.title}
+                data-testid={`markdown-mode-${item.id}`}
+                onClick={() => setMarkdownMode(paneTabId, item.id)}
+                className={`h-[22px] rounded px-2 text-[11px] transition-colors ${
+                  selected
+                    ? "bg-accent font-medium text-[#1a1405]"
+                    : "text-muted hover:bg-panel hover:text-ink"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {find.open && paneTabId && (
         <FindBar
           tabId={paneTabId}

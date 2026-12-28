@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import {
   Cancel01Icon,
   CancelSquareIcon,
@@ -57,6 +57,66 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const [menu, setMenu] = useState<TabMenuState | null>(null);
+  const [indicator, setIndicator] = useState({
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    ready: false,
+    animate: false,
+  });
+  const stripRef = useRef<HTMLDivElement>(null);
+  const tabElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const indicatorReadyRef = useRef(false);
+
+  const paneTabs = tabs.filter((t) => t.pane === paneId);
+  const tabSignature = paneTabs
+    .map((t) => `${t.id}:${t.name}:${t.pinned ? 1 : 0}:${t.preview ? 1 : 0}`)
+    .join("|");
+
+  useLayoutEffect(() => {
+    const strip = stripRef.current;
+    const activeEl = paneActive ? tabElsRef.current.get(paneActive) : null;
+    if (!strip || !activeEl) {
+      indicatorReadyRef.current = false;
+      setIndicator((prev) =>
+        prev.ready ? { ...prev, ready: false, animate: false } : prev,
+      );
+      return;
+    }
+    let raf = 0;
+    const measure = () => {
+      const stripRect = strip.getBoundingClientRect();
+      const rect = activeEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const next = {
+        x: rect.left - stripRect.left,
+        y: rect.top - stripRect.top,
+        width: rect.width,
+        height: rect.height,
+      };
+      if (!indicatorReadyRef.current) {
+        indicatorReadyRef.current = true;
+        setIndicator({ ...next, ready: true, animate: false });
+        raf = requestAnimationFrame(() => {
+          setIndicator((cur) => (cur.ready ? { ...cur, animate: true } : cur));
+        });
+      } else {
+        setIndicator({ ...next, ready: true, animate: true });
+      }
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(strip);
+    observer?.observe(activeEl);
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [paneActive, tabSignature]);
 
   useEffect(() => {
     if (!menu) return;
@@ -78,8 +138,12 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
     };
   }, [menu]);
 
-  const paneTabs = tabs.filter((t) => t.pane === paneId);
   if (paneTabs.length === 0 && paneId === "main") return null;
+
+  const setTabRef = (id: string) => (el: HTMLDivElement | null) => {
+    if (el) tabElsRef.current.set(id, el);
+    else tabElsRef.current.delete(id);
+  };
 
   const clearDrag = () => {
     setDragId(null);
@@ -237,16 +301,32 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
         <div
           role="tablist"
           aria-label={paneId === "side" ? "右侧分栏标签页" : "标签页"}
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1.5"
+          className="flex min-w-0 flex-1 items-center overflow-x-auto px-1.5"
         >
-          {paneTabs.map((tab) => {
-            const active = tab.id === paneActive;
-            const isDropTarget = dropTarget?.tabId === tab.id;
-            const project = rootForPath(roots, tab.path);
-            return (
-              <div
-                key={tab.id}
-                role="tab"
+          <div ref={stripRef} className="relative flex items-center gap-1">
+            <span
+              aria-hidden
+              data-testid="tab-indicator"
+              className="pointer-events-none absolute top-0 left-0 z-0 rounded-md bg-panel-2 shadow-[inset_0_0_0_1px_var(--color-line)] will-change-transform"
+              style={{
+                width: indicator.width,
+                height: indicator.height,
+                opacity: indicator.ready ? 1 : 0,
+                transform: `translate3d(${indicator.x}px, ${indicator.y}px, 0)`,
+                transition: indicator.animate
+                  ? "transform 380ms cubic-bezier(0.22, 1, 0.36, 1), width 380ms cubic-bezier(0.22, 1, 0.36, 1), height 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease"
+                  : "none",
+              }}
+            />
+            {paneTabs.map((tab) => {
+              const active = tab.id === paneActive;
+              const isDropTarget = dropTarget?.tabId === tab.id;
+              const project = rootForPath(roots, tab.path);
+              return (
+                <div
+                  key={tab.id}
+                  ref={setTabRef(tab.id)}
+                  role="tab"
                 aria-selected={active}
                 data-pinned={tab.pinned ? "true" : undefined}
                 data-preview={tab.preview ? "true" : undefined}
@@ -277,9 +357,9 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
                 onDragOver={(e) => onTabDragOver(e, tab.id)}
                 onDrop={(e) => onTabDrop(e, tab.id)}
                 data-testid="file-tab"
-                className={`group relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[12.5px] transition-colors ${
+                className={`group relative z-10 flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[12.5px] transition-colors ${
                   active
-                    ? "bg-panel-2 text-ink shadow-[inset_0_0_0_1px_var(--color-line)]"
+                    ? "text-ink"
                     : "text-muted hover:bg-panel-2/60 hover:text-ink"
                 } ${dragId === tab.id ? "opacity-50" : ""}`}
               >
@@ -346,6 +426,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
               </div>
             );
           })}
+          </div>
         </div>
 
         {paneId === "side" && (

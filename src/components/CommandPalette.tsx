@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { fuzzyMatch } from "../lib/fuzzy";
+import { isMarkdownPath } from "../lib/languages";
 import { repoForPath, useGit } from "../stores/git";
 import { useSearch } from "../stores/search";
 import { useWorkspace } from "../stores/workspace";
@@ -155,6 +156,42 @@ export function CommandPalette() {
         run: () => {
           close();
           void s().updateSettings({ lineNumbers: !s().settings.lineNumbers });
+        },
+      },
+      {
+        id: "smooth-caret",
+        title: settings.cursorSmoothCaretAnimation
+          ? "关闭光标平滑插入动画"
+          : "开启光标平滑插入动画",
+        run: () => {
+          close();
+          void s().updateSettings({
+            cursorSmoothCaretAnimation: !s().settings.cursorSmoothCaretAnimation,
+          });
+        },
+      },
+      {
+        id: "markdown-read",
+        title: "Markdown: 切换阅读视图（可读模式）",
+        run: () => {
+          close();
+          const st = s();
+          const tab = st.tabs.find((t) => t.id === st.activeTabId);
+          if (!tab || !isMarkdownPath(tab.path)) return;
+          const current = st.markdownModes[tab.id] ?? "source";
+          st.setMarkdownMode(tab.id, current === "read" ? "source" : "read");
+        },
+      },
+      {
+        id: "markdown-split",
+        title: "Markdown: 切换对照视图（左源码右预览）",
+        run: () => {
+          close();
+          const st = s();
+          const tab = st.tabs.find((t) => t.id === st.activeTabId);
+          if (!tab || !isMarkdownPath(tab.path)) return;
+          const current = st.markdownModes[tab.id] ?? "source";
+          st.setMarkdownMode(tab.id, current === "split" ? "source" : "split");
         },
       },
       {

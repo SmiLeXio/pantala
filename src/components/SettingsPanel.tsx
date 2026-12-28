@@ -33,7 +33,7 @@ export function SettingsPanel() {
     </label>
   );
 
-  const checkbox = (label: string, key: "lineNumbers" | "wordWrap" | "autoSave" | "trimTrailingWhitespace" | "showHidden" | "showIgnored") => (
+  const checkbox = (label: string, key: "lineNumbers" | "wordWrap" | "autoSave" | "trimTrailingWhitespace" | "showHidden" | "showIgnored" | "cursorSmoothCaretAnimation") => (
     <label className="flex cursor-pointer items-center justify-between gap-4 py-1.5 text-[12px] text-muted hover:text-ink">
       <span>{label}</span>
       <input
@@ -117,6 +117,21 @@ export function SettingsPanel() {
               <option value="expand">expand</option>
               <option value="solid">solid</option>
             </select>
+          </label>
+          <label
+            className="flex cursor-pointer items-center justify-between gap-4 py-1.5 text-[12px] text-muted hover:text-ink"
+            title="控制光标移动 / 输入时是否平滑滑动"
+          >
+            <span>光标平滑插入动画</span>
+            <input
+              type="checkbox"
+              aria-label="光标平滑插入动画"
+              checked={settings.cursorSmoothCaretAnimation}
+              onChange={(e) =>
+                void updateSettings({ cursorSmoothCaretAnimation: e.target.checked })
+              }
+              className="accent-[var(--color-accent)]"
+            />
           </label>
           {checkbox("显示行号", "lineNumbers")}
           {checkbox("自动换行", "wordWrap")}
