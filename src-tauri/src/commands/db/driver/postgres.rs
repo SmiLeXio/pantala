@@ -20,3 +20,184 @@ pub async fn list_databases(pool: &PgPool) -> DbResult<Vec<String>> {
 pub fn quote_ident(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
+
+use sqlx::Row;
+
+use super::super::model::{DbColumnInfo, DbIndexInfo, DbTableInfo};
+
+pub async fn list_tables(pool: &PgPool, _database: Option<&str>) -> DbResult<Vec<DbTableInfo>> {
+    let rows = sqlx::query(
+        "SELECT n.nspname::text AS schema_name, c.relname::text AS table_name, \
+         CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'view' ELSE 'table' END AS table_kind, \
+         (SELECT COUNT(*) FROM information_schema.columns col \
+          WHERE col.table_schema = n.nspname AND col.table_name = c.relname)::bigint AS column_count, \
+         CASE WHEN c.reltuples >= 0 THEN c.reltuples::bigint ELSE NULL END AS estimated_rows \
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE c.relkind IN ('r','p','v','m','f') \
+           AND n.nspname NOT IN ('pg_catalog','information_schema') \
+           AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp_%' \
+         ORDER BY n.nspname, c.relname",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| err("读取表列表", e))?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let schema: String = row.try_get("schema_name").map_err(|e| err("读取表列表", e))?;
+        let name: String = row.try_get("table_name").map_err(|e| err("读取表列表", e))?;
+        let kind: String = row.try_get("table_kind").unwrap_or_else(|_| "table".into());
+        let column_count: Option<i64> = row.try_get("column_count").ok();
+        let estimated_rows: Option<i64> = row.try_get("estimated_rows").ok();
+        out.push(DbTableInfo {
+            schema,
+            name,
+            kind: if kind == "view" { "view".into() } else { "table".into() },
+            column_count,
+            estimated_rows,
+        });
+    }
+    Ok(out)
+}
+
+pub async fn list_columns(
+    pool: &PgPool,
+    schema: &str,
+    table: &str,
+) -> DbResult<Vec<DbColumnInfo>> {
+    let rows = sqlx::query(
+        "SELECT c.column_name::text AS column_name, \
+         CASE WHEN c.character_maximum_length IS NOT NULL \
+              THEN c.data_type::text || '(' || c.character_maximum_length || ')' \
+              ELSE c.data_type::text END AS data_type, \
+         (c.is_nullable = 'YES') AS nullable, \
+         c.column_default::text AS column_default, \
+         EXISTS (SELECT 1 FROM information_schema.table_constraints tc \
+                 JOIN information_schema.key_column_usage kcu \
+                   ON tc.constraint_name = kcu.constraint_name \
+                  AND tc.table_schema = kcu.table_schema AND tc.table_name = kcu.table_name \
+                 WHERE tc.table_schema = c.table_schema AND tc.table_name = c.table_name \
+                   AND tc.constraint_type = 'PRIMARY KEY' AND kcu.column_name = c.column_name) AS is_pk \
+         FROM information_schema.columns c \
+         WHERE c.table_schema = $1 AND c.table_name = $2 ORDER BY c.ordinal_position",
+    )
+    .bind(schema)
+    .bind(table)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| err("读取列信息", e))?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let name: String = row.try_get("column_name").map_err(|e| err("读取列信息", e))?;
+        let data_type: Option<String> = row.try_get("data_type").ok();
+        let nullable: bool = row.try_get("nullable").unwrap_or(true);
+        let default_value: Option<String> = row.try_get("column_default").ok();
+        let primary_key: bool = row.try_get("is_pk").unwrap_or(false);
+        out.push(DbColumnInfo {
+            name,
+            data_type: data_type.unwrap_or_else(|| "UNKNOWN".into()),
+            nullable,
+            primary_key,
+            default_value,
+        });
+    }
+    Ok(out)
+}
+
+fn parse_index_columns(indexdef: &str) -> Vec<String> {
+    let Some(open) = indexdef.find('(') else {
+        return vec![];
+    };
+    let Some(close) = indexdef.rfind(')') else {
+        return vec![];
+    };
+    if close <= open {
+        return vec![];
+    }
+    let inner = &indexdef[open + 1..close];
+    let mut cols = Vec::new();
+    let mut depth = 0i32;
+    let mut current = String::new();
+    for ch in inner.chars() {
+        match ch {
+            '(' => {
+                depth += 1;
+                current.push(ch);
+            }
+            ')' => {
+                depth -= 1;
+                current.push(ch);
+            }
+            ',' if depth == 0 => {
+                cols.push(current.trim().to_string());
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.trim().is_empty() {
+        cols.push(current.trim().to_string());
+    }
+    cols.into_iter()
+        .map(|raw| {
+            let mut part = raw.trim().trim_matches('"').to_string();
+            // Strip trailing sort / opclass hints like `DESC`, `ASC NULLS LAST`, `text_ops`.
+            for suffix in [" NULLS LAST", " NULLS FIRST", " DESC", " ASC"] {
+                if part.to_uppercase().ends_with(suffix) {
+                    part.truncate(part.len() - suffix.len());
+                }
+            }
+            if let Some(space) = part.find(' ') {
+                let head = &part[..space];
+                if !head.contains('(') {
+                    part = head.to_string();
+                }
+            }
+            part.trim_matches('"').to_string()
+        })
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
+pub async fn list_indexes(
+    pool: &PgPool,
+    schema: &str,
+    table: &str,
+) -> DbResult<Vec<DbIndexInfo>> {
+    let rows = sqlx::query(
+        "SELECT indexname::text AS index_name, indexdef::text AS index_def \
+         FROM pg_indexes WHERE schemaname = $1 AND tablename = $2 ORDER BY indexname",
+    )
+    .bind(schema)
+    .bind(table)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| err("读取索引信息", e))?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let name: String = row.try_get("index_name").map_err(|e| err("读取索引信息", e))?;
+        let def: String = row.try_get("index_def").unwrap_or_default();
+        out.push(DbIndexInfo {
+            name,
+            unique: def.to_uppercase().contains("UNIQUE INDEX"),
+            columns: parse_index_columns(&def),
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_index_columns;
+
+    #[test]
+    fn parses_index_columns_from_pg_indexdef() {
+        assert_eq!(
+            parse_index_columns("CREATE UNIQUE INDEX idx ON public.t USING btree (user_id, lower(email))"),
+            vec!["user_id", "lower(email)"]
+        );
+        assert_eq!(
+            parse_index_columns("CREATE INDEX i ON public.t USING btree (name DESC NULLS LAST)"),
+            vec!["name"]
+        );
+    }
+}

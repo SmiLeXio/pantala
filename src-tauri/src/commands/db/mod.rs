@@ -187,6 +187,43 @@ pub async fn db_list_databases(
 }
 
 #[tauri::command]
+pub async fn db_list_tables(
+    state: State<'_, DbState>,
+    session_id: String,
+) -> Result<Vec<DbTableInfo>, AppError> {
+    let session = state.get(&session_id)?;
+    session.pool.list_tables(session.database.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn db_list_columns(
+    state: State<'_, DbState>,
+    session_id: String,
+    schema: String,
+    table: String,
+) -> Result<Vec<DbColumnInfo>, AppError> {
+    let session = state.get(&session_id)?;
+    session
+        .pool
+        .list_columns(session.database.as_deref(), &schema, &table)
+        .await
+}
+
+#[tauri::command]
+pub async fn db_list_indexes(
+    state: State<'_, DbState>,
+    session_id: String,
+    schema: String,
+    table: String,
+) -> Result<Vec<DbIndexInfo>, AppError> {
+    let session = state.get(&session_id)?;
+    session
+        .pool
+        .list_indexes(session.database.as_deref(), &schema, &table)
+        .await
+}
+
+#[tauri::command]
 pub async fn db_history_load(app: tauri::AppHandle) -> Result<Vec<QueryHistoryEntry>, AppError> {
     config::load_history(&app)
 }

@@ -65,6 +65,46 @@ impl DbPool {
             DbPool::Sqlite(pool) => sqlite::list_databases(pool).await,
         }
     }
+
+    pub async fn list_tables(&self, database: Option<&str>) -> DbResult<Vec<super::model::DbTableInfo>> {
+        match self {
+            DbPool::MySql(pool) => mysql::list_tables(pool, database).await,
+            DbPool::Postgres(pool) => postgres::list_tables(pool, database).await,
+            DbPool::Sqlite(pool) => sqlite::list_tables(pool).await,
+        }
+    }
+
+    pub async fn list_columns(
+        &self,
+        database: Option<&str>,
+        schema: &str,
+        table: &str,
+    ) -> DbResult<Vec<super::model::DbColumnInfo>> {
+        match self {
+            DbPool::MySql(pool) => {
+                let db = database.ok_or_else(|| AppError::new("DB.NO_DATABASE", "请先选择数据库"))?;
+                mysql::list_columns(pool, db, table).await
+            }
+            DbPool::Postgres(pool) => postgres::list_columns(pool, schema, table).await,
+            DbPool::Sqlite(pool) => sqlite::list_columns(pool, schema, table).await,
+        }
+    }
+
+    pub async fn list_indexes(
+        &self,
+        database: Option<&str>,
+        schema: &str,
+        table: &str,
+    ) -> DbResult<Vec<super::model::DbIndexInfo>> {
+        match self {
+            DbPool::MySql(pool) => {
+                let db = database.ok_or_else(|| AppError::new("DB.NO_DATABASE", "请先选择数据库"))?;
+                mysql::list_indexes(pool, db, table).await
+            }
+            DbPool::Postgres(pool) => postgres::list_indexes(pool, schema, table).await,
+            DbPool::Sqlite(pool) => sqlite::list_indexes(pool, schema, table).await,
+        }
+    }
 }
 
 pub fn err(action: &str, e: impl std::fmt::Display) -> AppError {

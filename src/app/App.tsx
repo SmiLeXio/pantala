@@ -48,6 +48,7 @@ import { useWorkspace, type FsChange } from "../stores/workspace";
 
 // Database UI lives in its own chunks, loaded only when the user opens the database panel.
 const DbSidebar = lazy(() => import("../components/db/DbSidebar"));
+const DbWorkspace = lazy(() => import("../components/db/DbWorkspace"));
 
 interface FsChangePayload {
   changes: FsChange[];
@@ -214,6 +215,7 @@ export default function App() {
   const shortcutsOpen = useWorkspace((s) => s.shortcutsOpen);
   const perfOpen = useWorkspace((s) => s.perfOpen);
   const sidebarVisible = useWorkspace((s) => s.sidebarVisible);
+  const dbWorkspaceOpen = useWorkspace((s) => s.dbWorkspaceOpen);
   const splitOpen = useWorkspace((s) => s.splitOpen);
   const sidebarMode = useGit((s) => s.sidebarMode);
   const theme = useWorkspace((s) => s.settings.theme);
@@ -474,7 +476,13 @@ export default function App() {
               </>
             )}
             <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-line bg-panel">
-              <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+              <div
+                className={
+                  dbWorkspaceOpen
+                    ? "hidden"
+                    : "relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+                }
+              >
                 <EditorPane paneId="main" />
                 {splitOpen && (
                   <>
@@ -483,6 +491,19 @@ export default function App() {
                   </>
                 )}
               </div>
+              {dbWorkspaceOpen && (
+                <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+                  <Suspense
+                    fallback={
+                      <div className="flex flex-1 items-center justify-center text-[12px] text-muted">
+                        正在加载数据库工作区…
+                      </div>
+                    }
+                  >
+                    <DbWorkspace />
+                  </Suspense>
+                </div>
+              )}
               <TerminalDock />
               <DiffView />
               <ReviewView />

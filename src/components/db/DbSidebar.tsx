@@ -4,23 +4,278 @@ import {
   ArrowDown01Icon,
   ArrowRight01Icon,
   Database01Icon,
+  DatabaseSettingIcon,
   Delete02Icon,
   Edit02Icon,
+  Key01Icon,
   Refresh01Icon,
   Search01Icon,
+  Table01Icon,
   TestTube01Icon,
+  ViewIcon,
 } from "@hugeicons/core-free-icons";
 
 import { UiIcon } from "../icons";
-import type { DbConnection } from "../../lib/db";
+import type { DbConnection, DbTableInfo } from "../../lib/db";
 import { formatError } from "../../lib/tauri";
-import { useDbStore } from "../../stores/db";
+import {
+  dbTablesKey,
+  dbExpandKey,
+  tableExpandKey,
+  tableMetaKey,
+  useDbStore,
+  type LoadState,
+} from "../../stores/db";
 import { ConnectionForm } from "./ConnectionForm";
 import { connectionTarget, kindShort, sourceLabel } from "./dbUi";
 
 interface Notice {
   kind: "info" | "error";
   text: string;
+}
+
+function TableRow({
+  connId,
+  database,
+  table,
+  query,
+  onOpenStructure,
+}: {
+  connId: string;
+  database: string;
+  table: DbTableInfo;
+  query: string;
+  onOpenStructure: (t: DbTableInfo) => void;
+}) {
+  const expandedMap = useDbStore((s) => s.expanded);
+  const columns = useDbStore((s) => s.columns[tableMetaKey(connId, database, table.schema, table.name)]);
+  const indexes = useDbStore((s) => s.indexes[tableMetaKey(connId, database, table.schema, table.name)]);
+  const toggleTableExpand = useDbStore((s) => s.toggleTableExpand);
+  const expandKey = tableExpandKey(connId, database, table.schema, table.name);
+  const open = !!expandedMap[expandKey];
+  const q = query.trim().toLowerCase();
+  const columnList = columns?.data ?? [];
+  const indexList = indexes?.data ?? [];
+  const columnMatches = columnList.map((c) => c.name.toLowerCase().includes(q));
+  const indexMatches = indexList.map((i) => i.name.toLowerCase().includes(q));
+  const tableMatches =
+    !q ||
+    table.name.toLowerCase().includes(q) ||
+    (table.kind === "view" && "view".includes(q)) ||
+    columnMatches.some(Boolean) ||
+    indexMatches.some(Boolean);
+  if (!tableMatches) return null;
+
+  const showColumns = columnList.filter((_, i) => !q || columnMatches[i]);
+  const showIndexes = indexList.filter((_, i) => !q || indexMatches[i]);
+
+  return (
+    <div data-testid="db-table-item">
+      <div
+        className="group flex items-center gap-1 rounded px-1 py-1 hover:bg-panel-2/70"
+        onDoubleClick={() => onOpenStructure(table)}
+      >
+        <button
+          type="button"
+          aria-label={open ? "收起表" : "展开表"}
+          aria-expanded={open}
+          data-testid="db-table-toggle"
+          onClick={() => toggleTableExpand(connId, database, table.schema, table.name)}
+          className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted hover:text-ink"
+        >
+          <UiIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} size={11} />
+        </button>
+        <UiIcon
+          icon={table.kind === "view" ? ViewIcon : Table01Icon}
+          size={13}
+          className="shrink-0 text-muted/80"
+        />
+        <button
+          type="button"
+          data-testid="db-table-name"
+          title={`${table.schema}.${table.name}${table.kind === "view" ? "（视图）" : ""}`}
+          onClick={() => toggleTableExpand(connId, database, table.schema, table.name)}
+          className="min-w-0 flex-1 truncate text-left text-[12px] text-ink"
+        >
+          {table.name}
+        </button>
+        <span
+          data-testid="db-table-meta"
+          className="shrink-0 text-[10px] whitespace-nowrap text-muted/70"
+        >
+          {table.columnCount != null ? `${table.columnCount} 列` : ""}
+          {table.columnCount != null && table.estimatedRows != null ? " · " : ""}
+          {table.estimatedRows != null
+            ? table.kind === "view"
+              ? `${table.estimatedRows} 行`
+              : `~${table.estimatedRows} 行`
+            : ""}
+        </span>
+        <button
+          type="button"
+          aria-label={`查看表结构 ${table.name}`}
+          title="查看表结构（列 / 索引）"
+          data-testid="db-open-structure"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenStructure(table);
+          }}
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted opacity-0 transition-opacity group-hover:opacity-100 hover:bg-panel hover:text-ink"
+        >
+          <UiIcon icon={DatabaseSettingIcon} size={12} />
+        </button>
+      </div>
+      {open && (
+        <div
+          className="mt-0.5 ml-4 border-l border-line pl-2 pb-1"
+          data-testid="db-table-details"
+        >
+          {(columns?.status === "loading" || indexes?.status === "loading") && (
+            <div className="py-0.5 pl-1 text-[10px] text-muted">正在加载列与索引…</div>
+          )}
+          {(columns?.status === "error" || indexes?.status === "error") && (
+            <div className="py-0.5 pl-1 text-[10px] break-all text-red-400">
+              {columns?.error || indexes?.error}
+            </div>
+          )}
+          {showColumns.map((col) => (
+            <div
+              key={`c-${col.name}`}
+              data-testid="db-tree-column"
+              className="flex items-center gap-1.5 rounded px-1 py-0.5 text-[11px] hover:bg-panel-2/50"
+            >
+              {col.primaryKey ? (
+                <UiIcon icon={Key01Icon} size={10} className="shrink-0 text-amber-400" />
+              ) : (
+                <span className="h-1 w-1 shrink-0 rounded-full bg-muted/40" />
+              )}
+              <span className="truncate text-ink">{col.name}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted/70">
+                {col.dataType}
+              </span>
+            </div>
+          ))}
+          {showIndexes.map((idx) => (
+            <div
+              key={`i-${idx.name}`}
+              data-testid="db-tree-index"
+              className="flex items-center gap-1.5 rounded px-1 py-0.5 text-[11px] hover:bg-panel-2/50"
+            >
+              <UiIcon icon={Key01Icon} size={10} className="shrink-0 text-sky-400/80" />
+              <span className="truncate text-muted">{idx.name}</span>
+              <span className="min-w-0 flex-1 truncate text-[10px] text-muted/60">
+                {idx.unique ? "唯一" : ""} {idx.columns.join(", ")}
+              </span>
+            </div>
+          ))}
+          {columns?.status === "ok" && indexes?.status === "ok" && showColumns.length === 0 && showIndexes.length === 0 && (
+            <div className="py-0.5 pl-1 text-[10px] text-muted/70">没有匹配的列或索引</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DatabaseNode({
+  connId,
+  database,
+  query,
+  onOpenStructure,
+}: {
+  connId: string;
+  database: string;
+  query: string;
+  onOpenStructure: (database: string, table: DbTableInfo) => void;
+}) {
+  const expandedMap = useDbStore((s) => s.expanded);
+  const tablesState = useDbStore((s) => s.tables[dbTablesKey(connId, database)]);
+  const columnsMap = useDbStore((s) => s.columns);
+  const toggleDbExpand = useDbStore((s) => s.toggleDbExpand);
+  const loadTables = useDbStore((s) => s.loadTables);
+  const expandKey = dbExpandKey(connId, database);
+  const open = !!expandedMap[expandKey];
+  const q = query.trim().toLowerCase();
+  const tableList = tablesState?.data ?? [];
+  const dbMatches = !q || database.toLowerCase().includes(q);
+  const loadedColumnNames = tableList.flatMap((t) =>
+    (columnsMap[tableMetaKey(connId, database, t.schema, t.name)]?.data ?? []).map((c) => c.name),
+  );
+  const someTableMatches =
+    !q ||
+    dbMatches ||
+    tableList.some((t) => t.name.toLowerCase().includes(q)) ||
+    loadedColumnNames.some((n) => n.toLowerCase().includes(q));
+  if (!someTableMatches) return null;
+  const showTables = tableList.filter(
+    (t) =>
+      !q ||
+      dbMatches ||
+      t.name.toLowerCase().includes(q) ||
+      (columnsMap[tableMetaKey(connId, database, t.schema, t.name)]?.data ?? []).some((c) =>
+        c.name.toLowerCase().includes(q),
+      ),
+  );
+
+  return (
+    <div data-testid="db-database-row" data-database={database}>
+      <div className="group flex items-center gap-1 rounded px-1 py-0.5 hover:bg-panel-2/70">
+        <button
+          type="button"
+          aria-label={open ? "收起数据库" : "展开数据库"}
+          aria-expanded={open}
+          data-testid="db-toggle-database"
+          onClick={() => toggleDbExpand(connId, database)}
+          className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted hover:text-ink"
+        >
+          <UiIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} size={11} />
+        </button>
+        <UiIcon icon={Database01Icon} size={13} className="shrink-0 text-muted/70" />
+        <button
+          type="button"
+          data-testid="db-database-name"
+          onClick={() => toggleDbExpand(connId, database)}
+          className="min-w-0 flex-1 truncate text-left text-[12px] text-ink"
+        >
+          {database}
+        </button>
+      </div>
+      {open && (
+        <div className="mt-0.5 ml-4 border-l border-line pl-2" data-testid="db-tables">
+          {(!tablesState || tablesState.status === "loading") && (
+            <div className="py-0.5 pl-1 text-[11px] text-muted">正在读取表与视图…</div>
+          )}
+          {tablesState?.status === "error" && (
+            <div className="py-0.5 pl-1 text-[11px] break-all text-red-400">
+              {tablesState.error}
+              <button
+                type="button"
+                onClick={() => void loadTables(connId, database, true)}
+                className="ml-1 underline hover:text-red-300"
+              >
+                重试
+              </button>
+            </div>
+          )}
+          {tablesState?.status === "ok" && showTables.length === 0 && (
+            <div className="py-0.5 pl-1 text-[11px] text-muted/70">
+              {tableList.length === 0 ? "没有表或视图" : "没有匹配的表"}
+            </div>
+          )}
+          {showTables.map((table) => (
+            <TableRow
+              key={`${table.schema}.${table.name}`}
+              connId={connId}
+              database={database}
+              table={table}
+              query={query}
+              onOpenStructure={(t) => onOpenStructure(database, t)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function DbSidebar() {
@@ -35,11 +290,15 @@ export default function DbSidebar() {
   const testConnection = useDbStore((s) => s.testConnection);
   const expanded = useDbStore((s) => s.expanded);
   const databases = useDbStore((s) => s.databases);
+  const tablesMap = useDbStore((s) => s.tables);
+  const columnsMap = useDbStore((s) => s.columns);
   const toggleConnExpand = useDbStore((s) => s.toggleConnExpand);
   const loadDatabases = useDbStore((s) => s.loadDatabases);
   const refreshTree = useDbStore((s) => s.refreshTree);
   const disconnectConnection = useDbStore((s) => s.disconnectConnection);
   const sessions = useDbStore((s) => s.sessions);
+  const openStructureTab = useDbStore((s) => s.openStructureTab);
+  const openDataTab = useDbStore((s) => s.openDataTab);
 
   const [editing, setEditing] = useState<DbConnection | null>(null);
   const [creating, setCreating] = useState(false);
@@ -57,11 +316,11 @@ export default function DbSidebar() {
     return () => clearTimeout(timer);
   }, [notice]);
 
+  const query = filter.trim().toLowerCase();
   const filtered = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    if (!q) return connections;
+    if (!query) return connections;
     return connections.filter((c) => {
-      const hay = [
+      const own = [
         c.name,
         c.host ?? "",
         c.database ?? "",
@@ -72,9 +331,20 @@ export default function DbSidebar() {
       ]
         .join(" ")
         .toLowerCase();
-      return hay.includes(q);
+      if (own.includes(query)) return true;
+      const dbs = databases[c.id]?.data ?? [];
+      if (dbs.some((d) => d.toLowerCase().includes(query))) return true;
+      for (const db of dbs) {
+        const state: LoadState<DbTableInfo[]> | undefined = tablesMap[dbTablesKey(c.id, db)];
+        for (const t of state?.data ?? []) {
+          if (t.name.toLowerCase().includes(query)) return true;
+          const cols = columnsMap[tableMetaKey(c.id, db, t.schema, t.name)]?.data ?? [];
+          if (cols.some((col) => col.name.toLowerCase().includes(query))) return true;
+        }
+      }
+      return false;
     });
-  }, [connections, filter]);
+  }, [connections, query, databases, tablesMap, columnsMap]);
 
   const handleTest = async (conn: DbConnection) => {
     setTestingId(conn.id);
@@ -124,6 +394,12 @@ export default function DbSidebar() {
   const isConnected = (connId: string) =>
     Object.keys(sessions).some((key) => key.startsWith(`${connId}::`));
 
+  const handleOpenStructure = (connId: string, database: string, table: DbTableInfo) => {
+    openStructureTab(connId, database, table.schema, table.name);
+  };
+
+  void openDataTab;
+
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="db-sidebar">
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-1.5">
@@ -145,7 +421,7 @@ export default function DbSidebar() {
           <button
             type="button"
             aria-label="刷新数据库连接"
-            title="刷新连接与数据库列表"
+            title="刷新连接与数据库对象"
             data-testid="db-refresh"
             onClick={() => void handleRefresh()}
             className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
@@ -159,11 +435,11 @@ export default function DbSidebar() {
         <div className="flex h-7 items-center gap-1.5 rounded border border-line bg-bg px-2">
           <UiIcon icon={Search01Icon} size={13} className="shrink-0 text-muted" />
           <input
-            aria-label="过滤数据库连接"
+            aria-label="过滤数据库连接、表与列"
             data-testid="db-connection-filter"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="过滤连接…"
+            placeholder="过滤连接 / 数据库 / 表 / 列…"
             className="min-w-0 flex-1 bg-transparent text-[12px] text-ink outline-none placeholder:text-muted/70"
           />
         </div>
@@ -204,13 +480,26 @@ export default function DbSidebar() {
           </div>
         )}
         {!connectionsError && connections.length > 0 && filtered.length === 0 && (
-          <div className="px-2 py-4 text-center text-[11px] text-muted">没有匹配的连接</div>
+          <div className="px-2 py-4 text-center text-[11px] text-muted">没有匹配的连接、表或列</div>
         )}
 
         {filtered.map((conn) => {
           const open = !!expanded[`conn:${conn.id}`];
           const dbState = databases[conn.id];
           const connected = isConnected(conn.id);
+          const showAllDbs = !query || dbState?.data?.some((d) => d.toLowerCase().includes(query));
+          const dbList = (dbState?.data ?? []).filter((db) => {
+            if (!query || showAllDbs) return true;
+            if (db.toLowerCase().includes(query)) return true;
+            const tables = tablesMap[dbTablesKey(conn.id, db)]?.data ?? [];
+            return tables.some(
+              (t) =>
+                t.name.toLowerCase().includes(query) ||
+                (columnsMap[tableMetaKey(conn.id, db, t.schema, t.name)]?.data ?? []).some((c) =>
+                  c.name.toLowerCase().includes(query),
+                ),
+            );
+          });
           return (
             <div key={conn.id} className="mb-0.5" data-testid="db-connection-row">
               <div
@@ -261,6 +550,7 @@ export default function DbSidebar() {
                 {connected && (
                   <span
                     title="连接池已打开"
+                    data-testid="db-connected-dot"
                     className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"
                   />
                 )}
@@ -325,7 +615,7 @@ export default function DbSidebar() {
                     <span>{kindShort(conn.kind)}</span>
                     <span className="truncate">{connectionTarget(conn)}</span>
                   </div>
-                  {dbState?.status === "loading" && (
+                  {(!dbState || dbState.status === "loading") && (
                     <div className="px-2 py-1 text-[11px] text-muted">正在读取数据库…</div>
                   )}
                   {dbState?.status === "error" && (
@@ -340,16 +630,20 @@ export default function DbSidebar() {
                       </button>
                     </div>
                   )}
+                  {dbState?.status === "ok" && dbList.length === 0 && (
+                    <div className="px-2 py-1 text-[11px] text-muted/70">没有匹配的数据库</div>
+                  )}
                   {dbState?.status === "ok" &&
-                    dbState.data.map((db) => (
-                      <div
+                    dbList.map((db) => (
+                      <DatabaseNode
                         key={db}
-                        data-testid="db-database-row"
-                        className="flex items-center gap-1.5 rounded px-2 py-1 text-[12px] text-ink hover:bg-panel-2/70"
-                      >
-                        <UiIcon icon={Database01Icon} size={13} className="text-muted/70" />
-                        <span className="truncate">{db}</span>
-                      </div>
+                        connId={conn.id}
+                        database={db}
+                        query={query}
+                        onOpenStructure={(database, table) =>
+                          handleOpenStructure(conn.id, database, table)
+                        }
+                      />
                     ))}
                 </div>
               )}
