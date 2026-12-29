@@ -48,12 +48,24 @@ pub async fn list_tables(pool: &SqlitePool) -> DbResult<Vec<DbTableInfo>> {
         } else {
             None
         };
+        // Per-table storage comes from SQLite's optional dbstat virtual table.
+        let size_bytes = if kind == "table" {
+            sqlx::query_scalar::<_, i64>("SELECT SUM(pgsize) FROM dbstat WHERE name = ?")
+                .bind(&name)
+                .fetch_one(pool)
+                .await
+                .ok()
+                .filter(|v| *v > 0)
+        } else {
+            None
+        };
         tables.push(DbTableInfo {
             schema: "main".to_string(),
             name,
             kind: if kind == "view" { "view".into() } else { "table".into() },
             column_count,
             estimated_rows,
+            size_bytes,
         });
     }
     Ok(tables)

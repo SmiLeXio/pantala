@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   parseInline,
@@ -191,44 +191,155 @@ function renderBlockBody(block: MarkdownBlock): ReactNode {
   }
 }
 
+function BlockEditor({
+  value,
+  onChange,
+  onCommit,
+  onCancel,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onCommit: (value: string) => void;
+  onCancel: () => void;
+}) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [value]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    const end = el.value.length;
+    el.setSelectionRange(end, end);
+  }, []);
+
+  return (
+    <textarea
+      ref={ref}
+      data-testid="markdown-source"
+      data-editing="true"
+      value={value}
+      rows={Math.max(2, value.split("\n").length)}
+      spellCheck={false}
+      aria-label="编辑当前 Markdown 源码"
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={() => onCommit(value)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onCancel();
+        } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          onCommit(value);
+        }
+      }}
+      className="md-focus-editor"
+    />
+  );
+}
+
 export function MarkdownPreview({
   content,
   mode,
+  onChange,
 }: {
   content: string;
   mode: PreviewMode;
+  onChange?: (content: string) => void;
 }) {
   const blocks = useMemo(() => parseMarkdown(content), [content]);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState("");
+  const cancelRef = useRef(false);
+
+  const startEditing = (index: number) => {
+    if (mode !== "read" || !onChange) return;
+    cancelRef.current = false;
+    setEditing(index);
+    setDraft(blocks[index]?.raw ?? "");
+  };
+
+  const commitEditing = (index: number, raw: string) => {
+    if (cancelRef.current) {
+      cancelRef.current = false;
+      return;
+    }
+    const block = blocks[index];
+    if (!block) {
+      setEditing(null);
+      return;
+    }
+    if (onChange && raw !== block.raw) {
+      const lines = content.split("\n");
+      const nextLines = [
+        ...lines.slice(0, block.startLine - 1),
+        ...raw.split("\n"),
+        ...lines.slice(block.endLine),
+      ];
+      onChange(nextLines.join("\n"));
+    }
+    setEditing(null);
+  };
+
+  const cancelEditing = () => {
+    cancelRef.current = true;
+    setEditing(null);
+  };
 
   return (
     <div
       className="md-preview h-full overflow-auto"
       data-testid="markdown-preview"
       data-mode={mode}
-      title={mode === "read" ? "鼠标悬停在任意行可查看 Markdown 源码" : undefined}
+      title={
+        mode === "read"
+          ? "聚焦编辑：点击任意段落/行显示并编辑 Markdown 源码"
+          : undefined
+      }
     >
       <div className={`md-document ${mode === "split" ? "md-document-split" : ""}`}>
         {blocks.length === 0 ? (
           <p className="md-empty">（空文档）</p>
         ) : (
-          blocks.map((block, index) => (
-            <div
-              key={`${block.startLine}-${block.type}-${index}`}
-              className="md-block"
-              data-testid="markdown-block"
-              data-reveal={mode === "read" ? "true" : undefined}
-              data-md-type={block.type}
-              data-md-line={block.startLine}
-              data-md-source={block.raw}
-            >
-              <div className="md-rendered">{renderBlockBody(block)}</div>
-              {mode === "read" && (
-                <pre className="md-source" data-testid="markdown-source">
-                  {block.raw}
-                </pre>
-              )}
-            </div>
-          ))
+          blocks.map((block, index) => {
+            const isEditing = editing === index;
+            return (
+              <div
+                key={`${block.startLine}-${block.type}-${index}`}
+                className={`md-block ${isEditing ? "md-block-editing" : ""}`}
+                data-testid="markdown-block"
+                data-reveal={mode === "read" ? "true" : undefined}
+                data-editing={isEditing ? "true" : undefined}
+                data-md-type={block.type}
+                data-md-line={block.startLine}
+                data-md-source={block.raw}
+                onClick={(e) => {
+                  if (isEditing) return;
+                  const target = e.target instanceof HTMLElement ? e.target : null;
+                  if (target?.closest("a")) return;
+                  startEditing(index);
+                }}
+              >
+                {isEditing ? (
+                  <BlockEditor
+                    value={draft}
+                    onChange={setDraft}
+                    onCommit={(value) => commitEditing(index, value)}
+                    onCancel={cancelEditing}
+                  />
+                ) : (
+                  <div className="md-rendered">{renderBlockBody(block)}</div>
+                )}
+              </div>
+            );
+          })
         )}
       </div>
     </div>

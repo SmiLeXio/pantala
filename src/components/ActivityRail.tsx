@@ -10,6 +10,7 @@ import {
 } from "@hugeicons/core-free-icons";
 
 import { UiIcon } from "./icons";
+import { indicatorStyle, useSlidingIndicator } from "../lib/useSlidingIndicator";
 import { useSearch } from "../stores/search";
 import { useGit, type SidebarMode } from "../stores/git";
 import { useTerminals } from "../stores/terminal";
@@ -49,6 +50,8 @@ function RailButton({
   onClick,
   children,
   badge,
+  indicatorDriven = false,
+  buttonRef,
 }: {
   label: string;
   title: string;
@@ -56,21 +59,27 @@ function RailButton({
   onClick: () => void;
   children: ReactNode;
   badge?: number;
+  /** The sliding rail indicator draws the active background instead of the button. */
+  indicatorDriven?: boolean;
+  buttonRef?: (el: HTMLButtonElement | null) => void;
 }) {
   return (
     <button
+      ref={buttonRef}
       type="button"
       aria-label={label}
       aria-pressed={active}
       title={title}
       onClick={onClick}
-      className={`relative flex h-9 w-9 items-center justify-center rounded-lg transition-colors outline-none focus-visible:ring-1 focus-visible:ring-accent/70 ${
+      className={`relative z-10 flex h-9 w-9 items-center justify-center rounded-lg transition-colors outline-none focus-visible:ring-1 focus-visible:ring-accent/70 ${
         active
-          ? "bg-panel-2 text-ink"
+          ? indicatorDriven
+            ? "text-ink"
+            : "bg-panel-2 text-ink"
           : "text-muted hover:bg-panel-2/70 hover:text-ink"
       }`}
     >
-      {active && (
+      {active && !indicatorDriven && (
         <span
           aria-hidden
           className="absolute top-2 bottom-2 left-0 w-[2px] rounded-full bg-accent"
@@ -92,6 +101,16 @@ export function ActivityRail() {
   const sidebarMode = useGit((s) => s.sidebarMode);
   const sidebarOpen = sidebarVisible;
   const terminalVisible = useTerminals((s) => s.visible);
+
+  const railActive =
+    sidebarOpen &&
+    (sidebarMode === "explorer" ||
+      sidebarMode === "search" ||
+      sidebarMode === "git" ||
+      sidebarMode === "db")
+      ? sidebarMode
+      : null;
+  const { stripRef, setItemRef, indicator } = useSlidingIndicator(railActive);
 
   const repos = useGit((s) => s.repos);
   const activeRepo = useGit((s) => s.activeRepo);
@@ -120,11 +139,19 @@ export function ActivityRail() {
         />
       </div>
 
-      <div className="mt-1 flex flex-col items-center gap-1">
+      <div ref={stripRef} className="relative mt-1 flex flex-col items-center gap-1">
+        <span
+          aria-hidden
+          data-testid="activity-rail-indicator"
+          className="pointer-events-none absolute top-0 left-0 z-0 rounded-lg bg-panel-2 shadow-[inset_0_0_0_1px_var(--color-line)] will-change-transform"
+          style={indicatorStyle(indicator)}
+        />
         <RailButton
           label="资源管理器"
           title="资源管理器 (Ctrl+Shift+E)"
           active={sidebarOpen && sidebarMode === "explorer"}
+          indicatorDriven
+          buttonRef={setItemRef("explorer")}
           onClick={() => openSidebarMode("explorer")}
         >
           <UiIcon icon={Folder01Icon} size={19} strokeWidth={1.6} />
@@ -133,26 +160,37 @@ export function ActivityRail() {
           label="搜索"
           title="搜索 (Ctrl+Shift+F)"
           active={sidebarOpen && sidebarMode === "search"}
+          indicatorDriven
+          buttonRef={setItemRef("search")}
           onClick={() => openSidebarMode("search")}
         >
           <UiIcon icon={Search01Icon} size={19} strokeWidth={1.6} />
         </RailButton>
         <RailButton
-          label="数据库"
-          title="数据库"
-          active={sidebarOpen && sidebarMode === "db"}
-          onClick={() => void openDbSidebar()}
-        >
-          <UiIcon icon={Database01Icon} size={19} strokeWidth={1.6} />
-        </RailButton>
-        <RailButton
           label="源代码管理"
           title="源代码管理 (Ctrl+Shift+G)"
           active={sidebarOpen && sidebarMode === "git"}
+          indicatorDriven
+          buttonRef={setItemRef("git")}
           onClick={() => openSidebarMode("git")}
           badge={changeCount}
         >
           <UiIcon icon={GitBranchIcon} size={19} strokeWidth={1.6} />
+        </RailButton>
+        <div
+          aria-hidden
+          data-testid="activity-rail-divider"
+          className="my-0.5 h-px w-3 shrink-0 bg-line"
+        />
+        <RailButton
+          label="数据库"
+          title="数据库"
+          active={sidebarOpen && sidebarMode === "db"}
+          indicatorDriven
+          buttonRef={setItemRef("db")}
+          onClick={() => void openDbSidebar()}
+        >
+          <UiIcon icon={Database01Icon} size={19} strokeWidth={1.6} />
         </RailButton>
       </div>
 

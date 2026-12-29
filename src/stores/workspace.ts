@@ -80,6 +80,12 @@ export interface StatusMessage {
   text: string;
 }
 
+/** Bottom status-bar content published by the active database tab. */
+export interface DbStatus {
+  left: string;
+  right: string;
+}
+
 export interface FsChange {
   path: string;
   kind: string;
@@ -133,6 +139,7 @@ interface WorkspaceState {
   perfOpen: boolean;
   /** True while the database workspace (SQL / data tabs) replaces the file editor area. */
   dbWorkspaceOpen: boolean;
+  dbStatus: DbStatus | null;
 
   init: () => Promise<void>;
   loadSettingsFromDisk: () => Promise<void>;
@@ -146,6 +153,7 @@ interface WorkspaceState {
   setShortcutsOpen: (open: boolean) => void;
   setPerfOpen: (open: boolean) => void;
   setDbWorkspaceOpen: (open: boolean) => void;
+  setDbStatus: (status: DbStatus | null) => void;
   saveAll: () => Promise<void>;
   openTerminalHere: () => Promise<void>;
   toggleSidebar: () => void;
@@ -458,6 +466,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     shortcutsOpen: false,
     perfOpen: isPerfRequested(),
     dbWorkspaceOpen: false,
+    dbStatus: null,
 
     // -----------------------------------------------------------------------
     // Startup & settings
@@ -583,6 +592,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
     setDbWorkspaceOpen(open) {
       set({ dbWorkspaceOpen: open });
+    },
+
+    setDbStatus(status) {
+      const prev = get().dbStatus;
+      if (prev?.left === status?.left && prev?.right === status?.right) return;
+      set({ dbStatus: status });
     },
 
     async saveAll() {

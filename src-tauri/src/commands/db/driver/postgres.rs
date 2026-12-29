@@ -27,7 +27,8 @@ pub async fn list_tables(pool: &PgPool, _database: Option<&str>) -> DbResult<Vec
          CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'view' ELSE 'table' END AS table_kind, \
          (SELECT COUNT(*) FROM information_schema.columns col \
           WHERE col.table_schema = n.nspname AND col.table_name = c.relname)::bigint AS column_count, \
-         CASE WHEN c.reltuples >= 0 THEN c.reltuples::bigint ELSE NULL END AS estimated_rows \
+         CASE WHEN c.reltuples >= 0 THEN c.reltuples::bigint ELSE NULL END AS estimated_rows, \
+         CASE WHEN c.relkind IN ('r','p','m') THEN pg_total_relation_size(c.oid) ELSE NULL END AS size_bytes \
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          WHERE c.relkind IN ('r','p','v','m','f') \
            AND n.nspname NOT IN ('pg_catalog','information_schema') \
@@ -44,12 +45,14 @@ pub async fn list_tables(pool: &PgPool, _database: Option<&str>) -> DbResult<Vec
         let kind: String = row.try_get("table_kind").unwrap_or_else(|_| "table".into());
         let column_count: Option<i64> = row.try_get("column_count").ok();
         let estimated_rows: Option<i64> = row.try_get("estimated_rows").ok();
+        let size_bytes: Option<i64> = row.try_get("size_bytes").ok().filter(|v| *v > 0);
         out.push(DbTableInfo {
             schema,
             name,
             kind: if kind == "view" { "view".into() } else { "table".into() },
             column_count,
             estimated_rows,
+            size_bytes,
         });
     }
     Ok(out)

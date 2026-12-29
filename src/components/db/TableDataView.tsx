@@ -1,25 +1,33 @@
-import { useEffect, useMemo, useState } from "react";
-import { save } from "@tauri-apps/plugin-dialog";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   Copy01Icon,
-  Download01Icon,
   FilterIcon,
   Refresh01Icon,
 } from "@hugeicons/core-free-icons";
 
 import { UiIcon } from "../icons";
 import { useDbStore, type DataDbTab } from "../../stores/db";
-import { cellRawText, toCsv, toJson } from "../../lib/dbSql";
-import { copyText, formatError, writeFileAtomic } from "../../lib/tauri";
+import { useWorkspace } from "../../stores/workspace";
+import { cellRawText } from "../../lib/dbSql";
+import { copyText, formatError } from "../../lib/tauri";
+import { DbReadOnlyIcon } from "./DbKindBadge";
 import { ResultGrid, type CellPos } from "./ResultGrid";
+
+interface GridMenu {
+  x: number;
+  y: number;
+  row: number;
+  col: number;
+}
 
 export function TableDataView({ tab }: { tab: DataDbTab }) {
   const loadTableData = useDbStore((s) => s.loadTableData);
   const setTablePage = useDbStore((s) => s.setTablePage);
   const setTableSort = useDbStore((s) => s.setTableSort);
   const setTableFilter = useDbStore((s) => s.setTableFilter);
+  const setDbStatus = useWorkspace((s) => s.setDbStatus);
 
   const columns = tab.data?.columns ?? [];
   const rows = tab.data?.rows ?? [];
@@ -29,6 +37,32 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
   const [filterText, setFilterText] = useState(tab.filterValue);
   const [jumpPage, setJumpPage] = useState(String(tab.page + 1));
   const [notice, setNotice] = useState<string | null>(null);
+  const [menu, setMenu] = useState<GridMenu | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
+        return;
+      }
+      setMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenu(null);
+    };
+    const close = () => setMenu(null);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", close);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("resize", close);
+    };
+  }, [menu]);
 
   useEffect(() => {
     setSelected(null);
@@ -47,10 +81,17 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const selectedValue = useMemo(() => {
-    if (!selected) return undefined;
-    return rows[selected.row]?.[selected.col];
-  }, [selected, rows]);
+  useEffect(() => {
+    if (tab.data) return;
+    setDbStatus({
+      left: tab.error
+        ? "读取表数据失败"
+        : tab.loading
+          ? "正在读取表数据…"
+          : "暂无数据",
+      right: `${tab.schema}.${tab.table} · 第 ${tab.page + 1} 页`,
+    });
+  }, [tab.data, tab.error, tab.loading, tab.page, tab.schema, tab.table, setDbStatus]);
 
   const applyFilter = () => {
     const column = filterCol || columns[0]?.name || null;
@@ -64,41 +105,31 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
     setTableFilter(tab.id, null, "");
   };
 
-  const copySelected = () => {
-    if (selectedValue === undefined) return;
-    void copyText(cellRawText(selectedValue))
+  const copyCell = (row: number, col: number) => {
+    const value = rows[row]?.[col];
+    if (value === undefined) return;
+    void copyText(cellRawText(value))
       .then(() => setNotice("已复制单元格内容"))
       .catch((err) => setNotice(formatError(err)));
   };
 
-  const handleExport = async (format: "csv" | "json") => {
-    if (!tab.data) return;
-    try {
-      const ext = format;
-      const path = await save({
-        title: `导出 ${tab.table} 为 ${format.toUpperCase()}`,
-        defaultPath: `${tab.table}.${ext}`,
-        filters: [
-          format === "csv"
-            ? { name: "CSV 文件", extensions: ["csv"] }
-            : { name: "JSON 文件", extensions: ["json"] },
-        ],
-      });
-      if (!path) return;
-      const content =
-        format === "csv"
-          ? toCsv(tab.data.columns, tab.data.rows)
-          : toJson(tab.data.columns, tab.data.rows);
-      await writeFileAtomic(
-        path,
-        content,
-        format === "csv" ? "utf-8-bom" : "utf-8",
-        format === "csv" ? "\r\n" : "\n",
-      );
-      setNotice(`已导出 ${tab.data.rows.length} 行到 ${path}`);
-    } catch (err) {
-      setNotice(formatError(err));
-    }
+  const openGridMenu = (e: React.MouseEvent) => {
+    const target = e.target instanceof HTMLElement ? e.target : null;
+    const cell = target?.closest<HTMLElement>('[data-testid="db-grid-cell"]');
+    if (!cell) return;
+    e.preventDefault();
+    const row = Number(cell.dataset.row);
+    const col = Number(cell.dataset.col);
+    if (!Number.isFinite(row) || !Number.isFinite(col)) return;
+    setSelected({ row, col });
+    const menuW = 184;
+    const menuH = 48;
+    setMenu({
+      x: Math.max(8, Math.min(e.clientX, window.innerWidth - menuW - 8)),
+      y: Math.max(8, Math.min(e.clientY, window.innerHeight - menuH - 8)),
+      row,
+      col,
+    });
   };
 
   const submitJump = () => {
@@ -117,50 +148,13 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
           <span className="truncate text-[13px] font-medium text-ink" data-testid="db-data-title">
             {tab.schema}.{tab.table}
           </span>
-          <span className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[10px] text-muted">
-            数据 · 只读
-          </span>
-          <span className="hidden truncate text-[11px] text-muted sm:inline">数据库 {tab.database}</span>
-          {tab.data?.primaryKeys?.length ? (
-            <span className="hidden shrink-0 text-[10px] text-muted/80 md:inline">
-              主键：{tab.data.primaryKeys.join(", ")}
-            </span>
-          ) : null}
+          <DbReadOnlyIcon
+            testId="db-data-readonly-icon"
+            reason="数据页只读：仅支持查看与复制"
+            className="h-[15px] w-[15px]"
+          />
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            disabled={selectedValue === undefined}
-            onClick={copySelected}
-            title="复制选中单元格 (Ctrl+C)"
-            data-testid="db-copy-cell"
-            className="flex h-6 items-center gap-1 rounded border border-line px-2 text-[11px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
-          >
-            <UiIcon icon={Copy01Icon} size={12} />
-            复制
-          </button>
-          <button
-            type="button"
-            disabled={!tab.data}
-            onClick={() => void handleExport("csv")}
-            title="导出当前页结果为 CSV"
-            data-testid="db-export-csv"
-            className="flex h-6 items-center gap-1 rounded border border-line px-2 text-[11px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
-          >
-            <UiIcon icon={Download01Icon} size={12} />
-            CSV
-          </button>
-          <button
-            type="button"
-            disabled={!tab.data}
-            onClick={() => void handleExport("json")}
-            title="导出当前页结果为 JSON"
-            data-testid="db-export-json"
-            className="flex h-6 items-center gap-1 rounded border border-line px-2 text-[11px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
-          >
-            <UiIcon icon={Download01Icon} size={12} />
-            JSON
-          </button>
           <button
             type="button"
             aria-label="刷新表数据"
@@ -301,7 +295,7 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
         </div>
       )}
 
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col" onContextMenu={openGridMenu}>
         {tab.loading && (
           <div className="absolute top-0 right-0 left-0 z-20 h-0.5 overflow-hidden bg-accent/20">
             <div className="h-full w-1/3 animate-pulse bg-accent" />
@@ -331,9 +325,37 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
             footerNote={`第 ${tab.page + 1} 页 · 每页 ${tab.pageSize} 行 · ${tab.data.elapsedMs} ms${
               tab.data.hasMore ? " · 还有更多" : " · 已到末尾"
             }`}
+            onStatusChange={setDbStatus}
           />
         )}
       </div>
+
+      {menu && (
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label="表格操作"
+          data-testid="db-grid-context-menu"
+          style={{ left: menu.x, top: menu.y }}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-[97] w-44 overflow-hidden rounded-md border border-line bg-panel-2 py-1 text-[12px] shadow-2xl"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="db-ctx-copy"
+            disabled={rows[menu.row]?.[menu.col] === undefined}
+            onClick={() => {
+              copyCell(menu.row, menu.col);
+              setMenu(null);
+            }}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-ink hover:bg-panel disabled:opacity-40 disabled:hover:bg-transparent"
+          >
+            <UiIcon icon={Copy01Icon} size={13} className="shrink-0 text-muted" />
+            复制单元格
+          </button>
+        </div>
+      )}
     </div>
   );
 }

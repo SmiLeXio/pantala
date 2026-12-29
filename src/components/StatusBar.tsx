@@ -23,6 +23,8 @@ export function StatusBar() {
   const rootCount = roots.length;
   const cursor = useWorkspace((s) => s.cursor);
   const status = useWorkspace((s) => s.status);
+  const dbWorkspaceOpen = useWorkspace((s) => s.dbWorkspaceOpen);
+  const dbStatus = useWorkspace((s) => s.dbStatus);
 
   const repos = useGit((s) => s.repos);
   const rootRepos = useGit((s) => s.rootRepos);
@@ -89,9 +91,39 @@ export function StatusBar() {
     void git.refresh(repoKey);
   };
 
+  if (dbWorkspaceOpen) {
+    return (
+      <footer
+        className="flex h-6 shrink-0 items-center justify-between gap-4 border-t border-line bg-bg px-2.5 text-[11px] text-muted"
+        data-testid="status-bar"
+        data-mode="database"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <span className="min-w-0 truncate" data-testid="db-status-left">
+            {status ? (
+              <span className={status.kind === "error" ? "text-red-400" : "text-accent-2"}>
+                {status.kind === "error" ? "错误：" : ""}
+                {status.text}
+              </span>
+            ) : (
+              (dbStatus?.left ?? "数据库")
+            )}
+          </span>
+        </div>
+        <span className="shrink-0 whitespace-nowrap" data-testid="db-status-right">
+          {dbStatus?.right ?? ""}
+        </span>
+      </footer>
+    );
+  }
+
   return (
     <>
-    <footer className="flex h-6 shrink-0 items-center justify-between gap-4 border-t border-line bg-bg px-2.5 text-[11px] text-muted">
+    <footer
+      className="flex h-6 shrink-0 items-center justify-between gap-4 border-t border-line bg-bg px-2.5 text-[11px] text-muted"
+      data-testid="status-bar"
+      data-mode="file"
+    >
       <div className="flex min-w-0 flex-1 items-center gap-3">
         {repo && (
           <div className="flex shrink-0 items-center gap-1.5">

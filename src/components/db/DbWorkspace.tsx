@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import {
   ArrowLeft01Icon,
   Cancel01Icon,
@@ -7,7 +8,8 @@ import {
 
 import { UiIcon } from "../icons";
 import { useDbStore, type DbTab } from "../../stores/db";
-import { DbKindBadge } from "./DbKindBadge";
+import { useWorkspace } from "../../stores/workspace";
+import { DbKindBadge, DbReadOnlyIcon } from "./DbKindBadge";
 import { SqlTabView } from "./SqlTabView";
 import { TableDataView } from "./TableDataView";
 import { TableStructureView } from "./TableStructureView";
@@ -30,8 +32,18 @@ export default function DbWorkspace() {
   const setActiveDbTab = useDbStore((s) => s.setActiveDbTab);
   const closeDbTab = useDbStore((s) => s.closeDbTab);
   const returnToFiles = useDbStore((s) => s.returnToFiles);
+  const setDbStatus = useWorkspace((s) => s.setDbStatus);
   const active = tabs.find((t) => t.id === activeTabId) ?? tabs[tabs.length - 1] ?? null;
   const activeConn = active ? connections.find((c) => c.id === active.connectionId) : null;
+
+  useEffect(() => {
+    return () => setDbStatus(null);
+  }, [setDbStatus]);
+
+  useEffect(() => {
+    if (active) return;
+    setDbStatus({ left: "还没有打开的数据库标签", right: "" });
+  }, [active, setDbStatus]);
 
   return (
     <div
@@ -100,9 +112,11 @@ export default function DbWorkspace() {
             <span className="max-w-[140px] truncate">{activeConn.name}</span>
             <DbKindBadge kind={activeConn.kind} />
             {activeConn.readOnly && (
-              <span className="rounded border border-amber-500/40 px-1 text-[10px] text-amber-400">
-                只读
-              </span>
+              <DbReadOnlyIcon
+                testId="db-workspace-readonly-icon"
+                reason="只读连接"
+                className="h-[17px] w-[17px]"
+              />
             )}
           </div>
         )}

@@ -5,4 +5,5 @@ pub mod fs;
 pub mod git;
 pub mod search;
 pub mod terminal;
+pub mod update;
 pub mod watch;

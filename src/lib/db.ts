@@ -66,6 +66,7 @@ export interface DbTableInfo {
   kind: "table" | "view";
   columnCount: number | null;
   estimatedRows: number | null;
+  sizeBytes: number | null;
 }
 
 export interface DbColumnInfo {

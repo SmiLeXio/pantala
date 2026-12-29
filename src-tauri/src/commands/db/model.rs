@@ -124,6 +124,8 @@ pub struct DbTableInfo {
     pub kind: String,
     pub column_count: Option<i64>,
     pub estimated_rows: Option<i64>,
+    /// Total storage bytes (data + indexes) when the server can report it.
+    pub size_bytes: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

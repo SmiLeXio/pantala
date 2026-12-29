@@ -325,6 +325,12 @@ pub fn write_file_atomic(
     Ok(())
 }
 
+/// Version of the running app (used by the update checker).
+#[tauri::command]
+pub fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
 /// Absolute path of the user settings file (`settings.json` in the app config dir).
 #[tauri::command]
 pub fn settings_path(app: tauri::AppHandle) -> Result<String, AppError> {

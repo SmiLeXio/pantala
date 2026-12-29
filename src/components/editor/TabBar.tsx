@@ -55,6 +55,8 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
   const isActivePane = useWorkspace((s) => s.activePane === paneId);
 
   const [dragId, setDragId] = useState<string | null>(null);
+  // Ref mirrors the dragged tab synchronously so dragover never misses a fast drag.
+  const dragRef = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const [menu, setMenu] = useState<TabMenuState | null>(null);
   const [indicator, setIndicator] = useState({
@@ -146,15 +148,16 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
   };
 
   const clearDrag = () => {
+    dragRef.current = null;
     setDragId(null);
     setDropTarget(null);
   };
 
   const draggedId = (e: DragEvent): string | null =>
-    dragId ?? (e.dataTransfer.getData("text/plain") || null);
+    dragRef.current ?? dragId ?? (e.dataTransfer.getData("text/plain") || null);
 
   const onTabDragOver = (e: DragEvent<HTMLDivElement>, tabId: string) => {
-    if (!dragId) return;
+    if (!dragRef.current && !dragId) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     const rect = e.currentTarget.getBoundingClientRect();
@@ -166,6 +169,9 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
 
   const onTabDrop = (e: DragEvent<HTMLDivElement>, tabId: string) => {
     e.preventDefault();
+    // Do not let the bar-level drop handler treat this tab drop as an empty-bar drop
+    // (which would immediately move the tab to the end).
+    e.stopPropagation();
     const id = draggedId(e);
     const rect = e.currentTarget.getBoundingClientRect();
     const after = e.clientX > rect.left + rect.width / 2;
@@ -174,7 +180,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
   };
 
   const onBarDragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (!dragId) return;
+    if (!dragRef.current && !dragId) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     if (e.target === e.currentTarget && dropTarget !== null) setDropTarget(null);
@@ -182,6 +188,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
 
   const onBarDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    if ((e.target as Element | null)?.closest?.('[data-testid="file-tab"]')) return;
     const id = draggedId(e);
     if (id) reorderTab(id, paneId, null, true);
     clearDrag();
@@ -349,6 +356,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
                   setMenu({ tabId: tab.id, x: e.clientX, y: e.clientY });
                 }}
                 onDragStart={(e) => {
+                  dragRef.current = tab.id;
                   setDragId(tab.id);
                   e.dataTransfer.setData("text/plain", tab.id);
                   e.dataTransfer.effectAllowed = "move";

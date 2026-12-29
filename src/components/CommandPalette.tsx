@@ -172,7 +172,7 @@ export function CommandPalette() {
       },
       {
         id: "markdown-read",
-        title: "Markdown: 切换阅读视图（可读模式）",
+        title: "Markdown: 切换聚焦编辑视图（点击段落编辑）",
         run: () => {
           close();
           const st = s();

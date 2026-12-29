@@ -37,7 +37,9 @@ pub async fn list_tables(
     let rows = sqlx::query(
         "SELECT t.TABLE_NAME AS table_name, t.TABLE_TYPE AS table_type, t.TABLE_ROWS AS table_rows, \
          (SELECT COUNT(*) FROM information_schema.COLUMNS c \
-          WHERE c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME) AS column_count \
+          WHERE c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME) AS column_count, \
+         CASE WHEN t.TABLE_TYPE = 'VIEW' THEN NULL \
+              ELSE COALESCE(t.DATA_LENGTH, 0) + COALESCE(t.INDEX_LENGTH, 0) END AS size_bytes \
          FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = ? ORDER BY t.TABLE_NAME",
     )
     .bind(database)
@@ -52,6 +54,7 @@ pub async fn list_tables(
         let table_type: String = row.try_get(1).unwrap_or_default();
         let table_rows: Option<i64> = opt_i64_at(&row, 2);
         let column_count: Option<i64> = opt_i64_at(&row, 3);
+        let size_bytes: Option<i64> = opt_i64_at(&row, 4).filter(|v| *v > 0);
         out.push(DbTableInfo {
             schema: database.to_string(),
             name,
@@ -62,6 +65,7 @@ pub async fn list_tables(
             },
             column_count,
             estimated_rows: table_rows,
+            size_bytes,
         });
     }
     Ok(out)

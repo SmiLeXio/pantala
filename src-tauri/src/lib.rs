@@ -12,8 +12,8 @@ use commands::db::{
 };
 
 use commands::fs::{
-    create_dir, create_file, delete_path, list_dir, open_external_url, read_file, rename_path,
-    reveal_in_explorer, settings_path, write_file_atomic,
+    app_version, create_dir, create_file, delete_path, list_dir, open_external_url, read_file,
+    rename_path, reveal_in_explorer, settings_path, write_file_atomic,
 };
 use commands::git::{
     git_abort_operation, git_apply_patch, git_branches, git_change_stats, git_checkout, git_commit,
@@ -24,6 +24,7 @@ use commands::git::{
 };
 use commands::search::{cancel_search, search_content, search_files, SearchState};
 use commands::terminal::{terminal_close, terminal_open, terminal_resize, terminal_write, TerminalState};
+use commands::update::{download_update, install_update};
 use commands::watch::{set_watch_roots, unwatch_dir, watch_dir, WatchState};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -63,6 +64,9 @@ pub fn run() {
             db_history_load,
             db_history_save,
             write_file_atomic,
+            app_version,
+            download_update,
+            install_update,
             settings_path,
             create_file,
             create_dir,

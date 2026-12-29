@@ -65,6 +65,17 @@ export const revealInExplorer = (path: string) => invoke<void>("reveal_in_explor
 
 export const openExternalUrl = (url: string) => invoke<void>("open_external_url", { url });
 
+export const getAppVersion = () => invoke<string>("app_version");
+
+export const downloadUpdate = (args: {
+  url: string;
+  fileName: string;
+  expectedSha256: string;
+  expectedSize: number | null;
+}) => invoke<string>("download_update", args);
+
+export const installUpdate = (path: string) => invoke<void>("install_update", { path });
+
 export const setWatchRoots = (roots: string[]) => invoke<void>("set_watch_roots", { roots });
 
 export const watchDir = (path: string) => invoke<void>("watch_dir", { path });

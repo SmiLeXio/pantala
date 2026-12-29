@@ -7,6 +7,8 @@ import {
 
 import { UiIcon } from "../icons";
 import { tableMetaKey, useDbStore } from "../../stores/db";
+import { useWorkspace } from "../../stores/workspace";
+import { DbReadOnlyIcon } from "./DbKindBadge";
 
 interface Props {
   connectionId: string;
@@ -25,6 +27,7 @@ export function TableStructureView({ connectionId, database, schema, table }: Pr
   const indexes = useDbStore((s) => s.indexes[key]);
   const loadColumns = useDbStore((s) => s.loadColumns);
   const loadIndexes = useDbStore((s) => s.loadIndexes);
+  const setDbStatus = useWorkspace((s) => s.setDbStatus);
 
   useEffect(() => {
     void loadColumns(connectionId, database, schema, table);
@@ -39,6 +42,13 @@ export function TableStructureView({ connectionId, database, schema, table }: Pr
   const columnList = columns?.data ?? [];
   const indexList = indexes?.data ?? [];
 
+  useEffect(() => {
+    setDbStatus({
+      left: `${columnList.length} 列 · ${indexList.length} 索引`,
+      right: `${schema}.${table} · 数据库 ${database}`,
+    });
+  }, [columnList.length, indexList.length, schema, table, database, setDbStatus]);
+
   return (
     <div
       className="flex h-full min-h-0 flex-col overflow-hidden bg-bg"
@@ -50,9 +60,11 @@ export function TableStructureView({ connectionId, database, schema, table }: Pr
           <span className="truncate text-[13px] font-medium text-ink" data-testid="db-structure-title">
             {schema}.{table}
           </span>
-          <span className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[10px] text-muted">
-            表结构 · 只读
-          </span>
+          <DbReadOnlyIcon
+            testId="db-structure-readonly-icon"
+            reason="表结构只读"
+            className="h-[15px] w-[15px]"
+          />
           <span className="truncate text-[11px] text-muted">数据库 {database}</span>
         </div>
         <button

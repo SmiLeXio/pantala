@@ -10,7 +10,6 @@ import {
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import { ActivityRail } from "../components/ActivityRail";
-import { CommandPalette } from "../components/CommandPalette";
 import { ConflictBanner } from "../components/ConflictBanner";
 import { Editor } from "../components/editor/Editor";
 import { TabBar } from "../components/editor/TabBar";
@@ -19,16 +18,10 @@ import { BranchPanel } from "../components/git/BranchPanel";
 import { DiffView } from "../components/git/DiffView";
 import { GitSidebar } from "../components/git/GitSidebar";
 import { ReviewView } from "../components/git/ReviewView";
-import { GotoLine } from "../components/GotoLine";
 import { PendingCloseDialog } from "../components/PendingCloseDialog";
-import { PerfPanel } from "../components/PerfPanel";
-import { QuickOpen } from "../components/QuickOpen";
 import { SearchPanel } from "../components/SearchPanel";
-import { SettingsPanel } from "../components/SettingsPanel";
-import { ShortcutsPanel } from "../components/ShortcutsPanel";
 import { StatusBar } from "../components/StatusBar";
 import { GitToast } from "../components/GitToast";
-import { TerminalDock } from "../components/terminal/TerminalDock";
 import { TitleBar, WindowResizeHandles } from "../components/TitleBar";
 import type { PaneId } from "../lib/editorStates";
 import {
@@ -49,6 +42,29 @@ import { useWorkspace, type FsChange } from "../stores/workspace";
 // Database UI lives in its own chunks, loaded only when the user opens the database panel.
 const DbSidebar = lazy(() => import("../components/db/DbSidebar"));
 const DbWorkspace = lazy(() => import("../components/db/DbWorkspace"));
+// Terminal (xterm) and one-shot dialogs stay out of the startup bundle so idle
+// memory and startup parse time stay low until the feature is actually opened.
+const TerminalDock = lazy(() =>
+  import("../components/terminal/TerminalDock").then((m) => ({ default: m.TerminalDock })),
+);
+const CommandPalette = lazy(() =>
+  import("../components/CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
+const QuickOpen = lazy(() =>
+  import("../components/QuickOpen").then((m) => ({ default: m.QuickOpen })),
+);
+const GotoLine = lazy(() =>
+  import("../components/GotoLine").then((m) => ({ default: m.GotoLine })),
+);
+const SettingsPanel = lazy(() =>
+  import("../components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })),
+);
+const ShortcutsPanel = lazy(() =>
+  import("../components/ShortcutsPanel").then((m) => ({ default: m.ShortcutsPanel })),
+);
+const PerfPanel = lazy(() =>
+  import("../components/PerfPanel").then((m) => ({ default: m.PerfPanel })),
+);
 
 interface FsChangePayload {
   changes: FsChange[];
@@ -224,6 +240,7 @@ export default function App() {
     const tab = s.tabs.find((t) => t.id === s.activeTabId);
     return tab ? `${tab.dirty ? "● " : ""}${tab.name} — Pantala` : "Pantala";
   });
+  const hasTerminalTabs = useTerminals((s) => s.tabs.length > 0);
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
@@ -519,7 +536,11 @@ export default function App() {
                   </Suspense>
                 </div>
               )}
-              <TerminalDock />
+              {hasTerminalTabs && (
+                <Suspense fallback={null}>
+                  <TerminalDock />
+                </Suspense>
+              )}
               <DiffView />
               <ReviewView />
             </main>
@@ -528,14 +549,18 @@ export default function App() {
       </div>
       <StatusBar />
       <GitToast />
-      {quickOpenOpen && <QuickOpen />}
-      {commandPaletteOpen && <CommandPalette />}
-      {settingsOpen && <SettingsPanel />}
-      {gotoOpen && <GotoLine />}
+      <Suspense fallback={null}>
+        {quickOpenOpen && <QuickOpen />}
+        {commandPaletteOpen && <CommandPalette />}
+        {settingsOpen && <SettingsPanel />}
+        {gotoOpen && <GotoLine />}
+        {shortcutsOpen && (
+          <ShortcutsPanel onClose={() => useWorkspace.getState().setShortcutsOpen(false)} />
+        )}
+        {perfOpen && <PerfPanel onClose={() => useWorkspace.getState().setPerfOpen(false)} />}
+      </Suspense>
       <PendingCloseDialog />
       <BranchPanel />
-      {shortcutsOpen && <ShortcutsPanel onClose={() => useWorkspace.getState().setShortcutsOpen(false)} />}
-      {perfOpen && <PerfPanel onClose={() => useWorkspace.getState().setPerfOpen(false)} />}
       <WindowResizeHandles />
     </div>
   );

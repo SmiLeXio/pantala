@@ -483,6 +483,27 @@ body.row-resizing * {
   border-bottom: 1px dashed color-mix(in srgb, var(--color-muted) 60%, transparent);
 }
 
+/* Database tree: table storage size is shown only when the sidebar is wide enough,
+   so the table name always keeps priority. */
+.db-tree {
+  container-type: inline-size;
+}
+
+.db-table-size {
+  display: none;
+}
+
+@container (min-width: 220px) {
+  .db-table-size {
+    display: inline;
+  }
+}
+
+.db-tree .group:hover .db-table-size,
+.db-tree .group:focus-within .db-table-size {
+  display: none;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Markdown preview                                                          */
 /* ------------------------------------------------------------------------- */
@@ -519,27 +540,35 @@ body.row-resizing * {
   transition: background-color 120ms ease;
 }
 
+.md-block[data-reveal="true"] {
+  cursor: text;
+}
+
 .md-block[data-reveal="true"]:hover {
-  background: color-mix(in srgb, var(--color-panel-2) 55%, transparent);
+  background: color-mix(in srgb, var(--color-panel-2) 35%, transparent);
 }
 
-.md-block[data-reveal="true"] .md-source {
-  display: none;
+.md-block-editing,
+.md-block[data-reveal="true"].md-block-editing {
+  background: color-mix(in srgb, var(--color-panel-2) 70%, transparent);
+  box-shadow: inset 2px 0 0 var(--color-accent);
 }
 
-.md-block[data-reveal="true"]:hover .md-rendered {
-  display: none;
-}
-
-.md-block[data-reveal="true"]:hover .md-source {
+.md-focus-editor {
   display: block;
+  width: 100%;
+  min-height: 2.2em;
   margin: 0;
   padding: 2px 8px;
-  border-left: 2px solid var(--color-accent);
+  border: 0;
+  background: transparent;
   font-family: var(--editor-font, "Cascadia Code", "JetBrains Mono", Consolas, monospace);
   font-size: 12.5px;
   line-height: 1.65;
-  color: var(--color-muted);
+  color: var(--color-ink);
+  resize: none;
+  outline: none;
+  overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
 }

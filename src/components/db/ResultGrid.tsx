@@ -23,6 +23,8 @@ interface Props {
   testId?: string;
   /** Optional extra note shown at the right side of the status strip. */
   footerNote?: string;
+  /** Reports grid info to the global status bar; the grid itself has no footer. */
+  onStatusChange?: (status: { left: string; right: string } | null) => void;
 }
 
 const ROW_H = 27;
@@ -39,6 +41,7 @@ export function ResultGrid({
   emptyText = "查询没有返回数据",
   testId = "db-result-grid",
   footerNote,
+  onStatusChange,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -61,6 +64,20 @@ export function ResultGrid({
     setExpanded(null);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [rows]);
+
+  useEffect(() => {
+    if (!onStatusChange) return;
+    const parts = [`${rows.length} 行`];
+    if (columns.length > 0) parts.push(`${columns.length} 列`);
+    if (selected) parts.push(`已选 第 ${selected.row + 1} 行 第 ${selected.col + 1} 列`);
+    if (copied) parts.push("已复制单元格");
+    onStatusChange({ left: parts.join(" · "), right: footerNote ?? "" });
+  }, [rows.length, columns.length, selected, copied, footerNote, onStatusChange]);
+
+  useEffect(() => {
+    if (!onStatusChange) return;
+    return () => onStatusChange(null);
+  }, [onStatusChange]);
 
   const { widths, numericCols } = useMemo(() => {
     const sample = rows.slice(0, 80);
@@ -231,15 +248,6 @@ export function ResultGrid({
             </div>
           )}
         </div>
-      </div>
-
-      <div className="flex h-6 shrink-0 items-center justify-between border-t border-line bg-panel px-2.5 font-sans text-[10px] text-muted">
-        <span data-testid="db-grid-status">
-          {rows.length} 行{columns.length > 0 ? ` · ${columns.length} 列` : ""}
-          {selected ? ` · 已选 第 ${selected.row + 1} 行 第 ${selected.col + 1} 列` : ""}
-          {copied ? " · 已复制单元格" : ""}
-        </span>
-        {footerNote && <span>{footerNote}</span>}
       </div>
 
       {expanded && expandedCol && (

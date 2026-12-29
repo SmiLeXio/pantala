@@ -1,5 +1,347 @@
+import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+
 import type { EditorSettings } from "../lib/settings";
+import {
+  downloadUpdate,
+  formatError,
+  getAppVersion,
+  installUpdate,
+  openExternalUrl,
+} from "../lib/tauri";
+import {
+  checkForUpdates,
+  findWindowsInstaller,
+  parseSha256,
+  RELEASES_PAGE,
+  type ReleaseInfo,
+  type UpdateDownloadProgress,
+} from "../lib/updates";
 import { useWorkspace } from "../stores/workspace";
+
+type UpdateState =
+  | "idle"
+  | "checking"
+  | "available"
+  | "downloading"
+  | "ready"
+  | "downloaded"
+  | "installing"
+  | "uptodate"
+  | "error";
+
+function formatMegabytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function UpdateSection() {
+  const [current, setCurrent] = useState("");
+  const [state, setState] = useState<UpdateState>("idle");
+  const [latest, setLatest] = useState<ReleaseInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null);
+  const [installerPath, setInstallerPath] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    getAppVersion()
+      .then((version) => {
+        if (alive) setCurrent(version);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | null = null;
+    void listen<UpdateDownloadProgress>("update-download-progress", (event) => {
+      if (alive) setProgress(event.payload);
+    })
+      .then((fn) => {
+        if (alive) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, []);
+
+  const openRelease = (url: string) => {
+    void openExternalUrl(url).catch((err) => {
+      setError(formatError(err));
+      setState("error");
+    });
+  };
+
+  const check = async () => {
+    if (!current || state === "checking" || state === "downloading" || state === "installing") {
+      return;
+    }
+    setState("checking");
+    setLatest(null);
+    setError(null);
+    setProgress(null);
+    setInstallerPath(null);
+    try {
+      const result = await checkForUpdates(current);
+      setLatest(result.latest);
+      setState(result.hasUpdate ? "available" : "uptodate");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setState("error");
+    }
+  };
+
+  const startDownload = async () => {
+    if (!latest || state === "downloading") return;
+    setError(null);
+    setInstallerPath(null);
+    const asset = findWindowsInstaller(latest);
+    if (!asset) {
+      setError("该版本没有附带 Windows 安装包，请打开发布页手动下载");
+      return;
+    }
+    const digest = parseSha256(asset.digest);
+    if (!digest) {
+      setError("发布资源缺少 SHA-256 校验信息，请打开发布页手动下载");
+      return;
+    }
+    setState("downloading");
+    setProgress({ downloaded: 0, total: asset.size || null, percent: 0 });
+    try {
+      const path = await downloadUpdate({
+        url: asset.url,
+        fileName: asset.name,
+        expectedSha256: digest,
+        expectedSize: asset.size || null,
+      });
+      setInstallerPath(path);
+      setState("ready");
+    } catch (err) {
+      setError(formatError(err));
+      setState("available");
+    }
+  };
+
+  const installNow = async () => {
+    if (!installerPath || state === "installing") return;
+    setError(null);
+    setState("installing");
+    try {
+      // The installer may close the app via RestartManager; save dirty files first.
+      await useWorkspace.getState().saveAll().catch(() => {});
+      await installUpdate(installerPath);
+      // The app exits shortly after the installer starts; keep the installing card visible.
+    } catch (err) {
+      setError(formatError(err));
+      setState("ready");
+    }
+  };
+
+  const busy = state === "checking" || state === "downloading" || state === "installing";
+  const installer = latest ? findWindowsInstaller(latest) : null;
+  const canAutoInstall = !!installer && !!parseSha256(installer.digest);
+  const percent = progress
+    ? (progress.percent ??
+      (progress.total && progress.total > 0
+        ? Math.min(100, (progress.downloaded / progress.total) * 100)
+        : 0))
+    : 0;
+
+  return (
+    <>
+      <p className="mt-3 border-t border-line pt-2 pb-0.5 text-[11px] font-semibold tracking-wider text-muted uppercase">
+        关于与更新
+      </p>
+      <div className="flex items-center justify-between gap-3 py-1.5 text-[12px] text-muted">
+        <span>
+          当前版本{" "}
+          <span data-testid="app-version" className="font-mono text-ink">
+            v{current || "…"}
+          </span>
+        </span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="check-updates"
+            disabled={!current || busy}
+            onClick={() => void check()}
+            className="h-7 rounded border border-line px-2.5 text-[12px] text-muted hover:bg-panel hover:text-ink disabled:opacity-40"
+          >
+            {state === "checking" ? "正在检查…" : "检查更新"}
+          </button>
+          <button
+            type="button"
+            data-testid="open-releases"
+            onClick={() => openRelease(latest?.url ?? RELEASES_PAGE)}
+            className="h-7 rounded border border-line px-2.5 text-[12px] text-muted hover:bg-panel hover:text-ink"
+          >
+            发布页
+          </button>
+        </div>
+      </div>
+
+      {state === "available" && latest && (
+        <div
+          data-testid="update-available"
+          className="mb-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[12px] text-emerald-400"
+        >
+          <div>
+            发现新版本 <span className="font-mono font-semibold">v{latest.version}</span>（当前 v
+            {current}）
+            {canAutoInstall && installer ? (
+              <>，安装包大小约 {formatMegabytes(installer.size)}。</>
+            ) : (
+              <>。</>
+            )}
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {canAutoInstall ? (
+              <button
+                type="button"
+                data-testid="update-download"
+                onClick={() => void startDownload()}
+                className="rounded bg-accent px-2.5 py-1 text-[12px] font-medium text-[#1a1405] hover:bg-accent-2"
+              >
+                下载并安装
+              </button>
+            ) : (
+              <span className="text-[11px] text-emerald-300/85">
+                该版本未提供可自动安装的 Windows 安装包，请从发布页下载。
+              </span>
+            )}
+            <button
+              type="button"
+              data-testid="update-open-release"
+              onClick={() => openRelease(latest.url)}
+              className="rounded border border-emerald-500/40 px-2 py-1 text-[11px] text-emerald-300 hover:bg-emerald-500/10"
+            >
+              打开发布页
+            </button>
+          </div>
+        </div>
+      )}
+
+      {state === "downloading" && latest && (
+        <div
+          data-testid="update-downloading"
+          className="mb-1 rounded border border-line bg-bg/50 px-3 py-2 text-[12px] text-muted"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span>正在下载 v{latest.version} 安装包…</span>
+            <span data-testid="update-progress-text" className="font-mono text-[11px] text-ink">
+              {Math.round(percent)}%
+              {progress
+                ? ` · ${formatMegabytes(progress.downloaded)}${
+                    progress.total ? ` / ${formatMegabytes(progress.total)}` : ""
+                  }`
+                : ""}
+            </span>
+          </div>
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded bg-line">
+            <div
+              data-testid="update-progress-bar"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(percent)}
+              className="h-full rounded bg-accent transition-[width] duration-150"
+              style={{ width: `${Math.max(2, percent)}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {state === "ready" && latest && (
+        <div
+          data-testid="update-ready"
+          className="mb-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[12px] text-emerald-400"
+        >
+          <div>
+            新版本 <span className="font-mono font-semibold">v{latest.version}</span>{" "}
+            已下载并通过 SHA-256 校验。是否立即重启并安装？
+          </div>
+          <div className="mt-1 text-[11px] text-emerald-300/80">
+            安装程序会关闭 Pantala，安装完成后自动重新启动。
+          </div>
+          <div className="mt-1.5 flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="update-install-now"
+              onClick={() => void installNow()}
+              className="rounded bg-accent px-2.5 py-1 text-[12px] font-medium text-[#1a1405] hover:bg-accent-2"
+            >
+              立即重启并安装
+            </button>
+            <button
+              type="button"
+              data-testid="update-install-later"
+              onClick={() => setState("downloaded")}
+              className="rounded border border-emerald-500/40 px-2 py-1 text-[11px] text-emerald-300 hover:bg-emerald-500/10"
+            >
+              稍后
+            </button>
+          </div>
+        </div>
+      )}
+
+      {state === "downloaded" && latest && (
+        <div
+          data-testid="update-downloaded"
+          className="mb-1 flex items-center justify-between gap-2 rounded border border-line bg-bg/50 px-3 py-2 text-[12px] text-muted"
+        >
+          <span>v{latest.version} 安装包已就绪，可随时重启安装。</span>
+          <button
+            type="button"
+            data-testid="update-install-again"
+            onClick={() => setState("ready")}
+            className="shrink-0 rounded border border-line px-2 py-1 text-[11px] text-ink hover:bg-panel"
+          >
+            重启并安装
+          </button>
+        </div>
+      )}
+
+      {state === "installing" && (
+        <div
+          data-testid="update-installing"
+          className="mb-1 rounded border border-line bg-bg/50 px-3 py-2 text-[12px] text-muted"
+        >
+          正在启动安装程序，Pantala 即将关闭并自动重启…
+        </div>
+      )}
+
+      {state === "uptodate" && (
+        <div
+          data-testid="update-uptodate"
+          className="mb-1 rounded border border-line bg-bg/50 px-3 py-2 text-[12px] text-muted"
+        >
+          已是最新版本（v{current}）。
+        </div>
+      )}
+
+      {error && (state === "error" || state === "available" || state === "ready") && (
+        <div
+          data-testid="update-error"
+          className="mb-1 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-[12px] break-all text-red-400"
+        >
+          {state === "error" ? "检查更新失败：" : "更新失败："}
+          {error}
+        </div>
+      )}
+
+      <div className="pb-1 text-[11px] leading-relaxed text-muted/75">
+        从 GitHub Releases 获取最新正式版本；发现新版本后可在应用内下载安装包、校验 SHA-256
+        并重启完成安装（Windows 安装版）。也可打开发布页手动下载或使用便携版。
+      </div>
+    </>
+  );
+}
 
 export function SettingsPanel() {
   const settings = useWorkspace((s) => s.settings);
@@ -154,6 +496,8 @@ export function SettingsPanel() {
           {checkbox("允许数据库写操作", "dbAllowWrite")}
           {numberInput("查询结果行数上限", "dbMaxRows", { min: 10, max: 100000, step: 100 })}
           {numberInput("查询超时 (ms)", "dbQueryTimeoutMs", { min: 1000, max: 600000, step: 1000 })}
+
+          <UpdateSection />
         </div>
         <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-2">
           <button

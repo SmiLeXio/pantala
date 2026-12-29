@@ -383,6 +383,7 @@ export function Editor({ paneId }: { paneId: PaneId }) {
     return id ? (s.markdownModes[id] ?? "source") : "source";
   });
   const setMarkdownMode = useWorkspace((s) => s.setMarkdownMode);
+  const updateContent = useWorkspace((s) => s.updateContent);
   const isMarkdown = markdownPath !== null;
   const activeMarkdownMode: MarkdownViewMode = isMarkdown ? markdownMode : "source";
   const tabIdsKey = useWorkspace((s) => s.tabs.map((t) => t.id).join("\n"));
@@ -618,6 +619,16 @@ export function Editor({ paneId }: { paneId: PaneId }) {
     return () => cancelAnimationFrame(raf);
   }, [paneTabId, reloadToken]);
 
+  // Keep the hidden CodeMirror buffer in sync with edits made in Markdown focus mode.
+  useEffect(() => {
+    if (!isMarkdown || activeMarkdownMode !== "read" || markdownContent === null) return;
+    const view = viewRef.current;
+    if (!view || !paneTabId || getViewTab(view) !== paneTabId) return;
+    const current = view.state.doc.toString();
+    if (current === markdownContent) return;
+    view.dispatch({ changes: { from: 0, to: current.length, insert: markdownContent } });
+  }, [isMarkdown, activeMarkdownMode, markdownContent, paneTabId]);
+
   const closeFind = () => {
     setFind((f) => ({ ...f, open: false }));
     const view = viewRef.current;
@@ -661,7 +672,14 @@ export function Editor({ paneId }: { paneId: PaneId }) {
             className="h-full min-h-0 min-w-0 flex-1"
             data-testid="markdown-read-view"
           >
-            <MarkdownPreview content={markdownContent ?? ""} mode="read" />
+            <MarkdownPreview
+              key={paneTabId ?? "focus"}
+              content={markdownContent ?? ""}
+              mode="read"
+              onChange={(next) => {
+                if (paneTabId) updateContent(paneTabId, next);
+              }}
+            />
           </div>
         )}
         {isMarkdown && activeMarkdownMode === "split" && (
@@ -683,7 +701,7 @@ export function Editor({ paneId }: { paneId: PaneId }) {
           {(
             [
               { id: "source", label: "源码", title: "Markdown 源码模式" },
-              { id: "read", label: "阅读", title: "Markdown 阅读模式（悬停显示源码）" },
+              { id: "read", label: "聚焦", title: "Markdown 聚焦模式（点击段落直接编辑源码）" },
               { id: "split", label: "对照", title: "Markdown 对照模式（左源码右预览）" },
             ] as const
           ).map((item) => {

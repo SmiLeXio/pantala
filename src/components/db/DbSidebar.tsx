@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { save } from "@tauri-apps/plugin-dialog";
 import {
   Add01Icon,
   ArrowDown01Icon,
@@ -8,6 +9,7 @@ import {
   DatabaseImportIcon,
   DatabaseSettingIcon,
   Delete02Icon,
+  Download01Icon,
   Edit02Icon,
   Key01Icon,
   Refresh01Icon,
@@ -18,19 +20,22 @@ import {
 } from "@hugeicons/core-free-icons";
 
 import { UiIcon } from "../icons";
-import type { DbConnection, DbTableInfo } from "../../lib/db";
-import { formatError } from "../../lib/tauri";
+import { dbTableData, type DbConnection, type DbTableInfo } from "../../lib/db";
+import { toCsv, toJson } from "../../lib/dbSql";
+import { formatError, writeFileAtomic } from "../../lib/tauri";
 import {
   dbTablesKey,
   dbExpandKey,
   tableExpandKey,
   tableMetaKey,
   useDbStore,
+  type DataDbTab,
   type LoadState,
 } from "../../stores/db";
 import { ConnectionForm } from "./ConnectionForm";
+import { DbKindBadge, DbReadOnlyIcon } from "./DbKindBadge";
 import { ImportDialog, type ImportSummary } from "./ImportDialog";
-import { connectionTarget, kindShort, sourceLabel } from "./dbUi";
+import { connectionTarget, formatBytes, kindShort, sourceLabel } from "./dbUi";
 
 interface Notice {
   kind: "info" | "error";
@@ -44,6 +49,7 @@ function TableRow({
   query,
   onOpenData,
   onOpenStructure,
+  onExport,
 }: {
   connId: string;
   database: string;
@@ -51,6 +57,7 @@ function TableRow({
   query: string;
   onOpenData: (t: DbTableInfo) => void;
   onOpenStructure: (t: DbTableInfo) => void;
+  onExport: (t: DbTableInfo, format: "csv" | "json") => void;
 }) {
   const expandedMap = useDbStore((s) => s.expanded);
   const columns = useDbStore((s) => s.columns[tableMetaKey(connId, database, table.schema, table.name)]);
@@ -74,11 +81,55 @@ function TableRow({
   const showColumns = columnList.filter((_, i) => !q || columnMatches[i]);
   const showIndexes = indexList.filter((_, i) => !q || indexMatches[i]);
 
+  const sizeText = formatBytes(table.sizeBytes);
+
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
+        return;
+      }
+      setMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenu(null);
+    };
+    const close = () => setMenu(null);
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", close);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("resize", close);
+    };
+  }, [menu]);
+
   return (
     <div data-testid="db-table-item">
       <div
-        className="group flex items-center gap-1 rounded px-1 py-1 hover:bg-panel-2/70"
-        onDoubleClick={() => onOpenData(table)}
+        className={`group relative flex items-center gap-1 rounded px-1 py-1 hover:bg-panel-2/70 ${
+          menu ? "bg-panel-2/70" : ""
+        }`}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const menuW = 184;
+          const menuH = 154;
+          setMenu({
+            x: Math.max(8, Math.min(e.clientX, window.innerWidth - menuW - 8)),
+            y: Math.max(8, Math.min(e.clientY, window.innerHeight - menuH - 8)),
+          });
+        }}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          onOpenData(table);
+        }}
       >
         <button
           type="button"
@@ -95,53 +146,52 @@ function TableRow({
           size={13}
           className="shrink-0 text-muted/80"
         />
-        <button
-          type="button"
+        <span
           data-testid="db-table-name"
           title={`${table.schema}.${table.name}${table.kind === "view" ? "（视图）" : ""}`}
-          onClick={() => toggleTableExpand(connId, database, table.schema, table.name)}
           className="min-w-0 flex-1 truncate text-left text-[12px] text-ink"
         >
           {table.name}
-        </button>
-        <span
-          data-testid="db-table-meta"
-          className="shrink-0 text-[10px] whitespace-nowrap text-muted/70"
-        >
-          {table.columnCount != null ? `${table.columnCount} 列` : ""}
-          {table.columnCount != null && table.estimatedRows != null ? " · " : ""}
-          {table.estimatedRows != null
-            ? table.kind === "view"
-              ? `${table.estimatedRows} 行`
-              : `~${table.estimatedRows} 行`
-            : ""}
         </span>
-        <button
-          type="button"
-          aria-label={`查看表数据 ${table.name}`}
-          title="查看表数据（双击行）"
-          data-testid="db-open-data"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenData(table);
-          }}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted opacity-0 transition-opacity group-hover:opacity-100 hover:bg-panel hover:text-ink"
-        >
-          <UiIcon icon={Table01Icon} size={12} />
-        </button>
-        <button
-          type="button"
-          aria-label={`查看表结构 ${table.name}`}
-          title="查看表结构（列 / 索引）"
-          data-testid="db-open-structure"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenStructure(table);
-          }}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted opacity-0 transition-opacity group-hover:opacity-100 hover:bg-panel hover:text-ink"
-        >
-          <UiIcon icon={DatabaseSettingIcon} size={12} />
-        </button>
+        <div className="ml-auto flex shrink-0 items-center justify-end">
+          {sizeText && (
+            <span
+              data-testid="db-table-meta"
+              title={`存储占用 ${sizeText}`}
+              className="db-table-size shrink-0 text-[10px] whitespace-nowrap text-muted/65 group-hover:hidden group-focus-within:hidden"
+            >
+              {sizeText}
+            </span>
+          )}
+          <div className="flex max-w-0 items-center gap-0.5 overflow-hidden opacity-0 transition-all duration-150 group-hover:max-w-12 group-hover:opacity-100 group-focus-within:max-w-12 group-focus-within:opacity-100">
+            <button
+              type="button"
+              aria-label={`查看表数据 ${table.name}`}
+              title="查看表数据（双击行）"
+              data-testid="db-open-data"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenData(table);
+              }}
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
+            >
+              <UiIcon icon={Table01Icon} size={12} />
+            </button>
+            <button
+              type="button"
+              aria-label={`查看表结构 ${table.name}`}
+              title="查看表结构（列 / 索引）"
+              data-testid="db-open-structure"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenStructure(table);
+              }}
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
+            >
+              <UiIcon icon={DatabaseSettingIcon} size={12} />
+            </button>
+          </div>
+        </div>
       </div>
       {open && (
         <div
@@ -191,6 +241,71 @@ function TableRow({
           )}
         </div>
       )}
+      {menu && (
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label={`表操作 ${table.name}`}
+          data-testid="db-table-context-menu"
+          style={{ left: menu.x, top: menu.y }}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-[97] w-[184px] overflow-hidden rounded-md border border-line bg-panel-2 py-1 text-[12px] shadow-2xl"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="db-table-ctx-data"
+            onClick={() => {
+              setMenu(null);
+              onOpenData(table);
+            }}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-ink hover:bg-panel"
+          >
+            <UiIcon icon={Table01Icon} size={13} className="shrink-0 text-muted" />
+            查看表数据
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="db-table-ctx-structure"
+            onClick={() => {
+              setMenu(null);
+              onOpenStructure(table);
+            }}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-ink hover:bg-panel"
+          >
+            <UiIcon icon={DatabaseSettingIcon} size={13} className="shrink-0 text-muted" />
+            查看表结构
+          </button>
+          <div className="my-1 h-px bg-line" />
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="db-table-ctx-export-csv"
+            onClick={() => {
+              setMenu(null);
+              onExport(table, "csv");
+            }}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-ink hover:bg-panel"
+          >
+            <UiIcon icon={Download01Icon} size={13} className="shrink-0 text-muted" />
+            导出为 CSV
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="db-table-ctx-export-json"
+            onClick={() => {
+              setMenu(null);
+              onExport(table, "json");
+            }}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-ink hover:bg-panel"
+          >
+            <UiIcon icon={Download01Icon} size={13} className="shrink-0 text-muted" />
+            导出为 JSON
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -201,12 +316,14 @@ function DatabaseNode({
   query,
   onOpenData,
   onOpenStructure,
+  onExport,
 }: {
   connId: string;
   database: string;
   query: string;
   onOpenData: (database: string, table: DbTableInfo) => void;
   onOpenStructure: (database: string, table: DbTableInfo) => void;
+  onExport: (database: string, table: DbTableInfo, format: "csv" | "json") => void;
 }) {
   const expandedMap = useDbStore((s) => s.expanded);
   const tablesState = useDbStore((s) => s.tables[dbTablesKey(connId, database)]);
@@ -291,6 +408,7 @@ function DatabaseNode({
               query={query}
               onOpenData={(t) => onOpenData(database, t)}
               onOpenStructure={(t) => onOpenStructure(database, t)}
+              onExport={(t, format) => onExport(database, t, format)}
             />
           ))}
         </div>
@@ -427,6 +545,67 @@ export default function DbSidebar() {
     );
   };
 
+  const handleExportTable = async (
+    connId: string,
+    database: string,
+    table: DbTableInfo,
+    format: "csv" | "json",
+  ) => {
+    setNotice(null);
+    try {
+      const state = useDbStore.getState();
+      const existingTab = state.tabs.find(
+        (t): t is DataDbTab =>
+          t.kind === "data" &&
+          t.connectionId === connId &&
+          t.database === database &&
+          t.schema === table.schema &&
+          t.table === table.name,
+      );
+      let data = existingTab?.data ?? null;
+      if (!data) {
+        const info = await state.ensureSession(connId, database);
+        data = await dbTableData(info.sessionId, {
+          schema: table.schema,
+          table: table.name,
+          limit: 5000,
+          offset: 0,
+          orderBy: null,
+          orderDir: null,
+          filterColumn: null,
+          filterValue: null,
+        });
+      }
+      const path = await save({
+        title: `导出 ${table.name} 为 ${format.toUpperCase()}`,
+        defaultPath: `${table.name}.${format}`,
+        filters: [
+          format === "csv"
+            ? { name: "CSV 文件", extensions: ["csv"] }
+            : { name: "JSON 文件", extensions: ["json"] },
+        ],
+      });
+      if (!path) return;
+      const content = format === "csv" ? toCsv(data.columns, data.rows) : toJson(data.columns, data.rows);
+      await writeFileAtomic(
+        path,
+        content,
+        format === "csv" ? "utf-8-bom" : "utf-8",
+        format === "csv" ? "\r\n" : "\n",
+      );
+      setNotice({
+        kind: "info",
+        text: `已导出 ${data.rows.length} 行到 ${path}${data.hasMore ? "（表格较大，仅导出前 5000 行）" : ""}`,
+      });
+    } catch (err) {
+      setNotice({ kind: "error", text: formatError(err) });
+    }
+  };
+
+  const handleExport = (connId: string, database: string, table: DbTableInfo, format: "csv" | "json") => {
+    void handleExportTable(connId, database, table, format);
+  };
+
   const handleImported = (summary: ImportSummary) => {
     const failed = summary.total - summary.imported;
     const parts = [`已导入 ${summary.imported} 个连接`];
@@ -519,7 +698,7 @@ export default function DbSidebar() {
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <div className="db-tree min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {connectionsError && (
           <div className="mx-1 rounded border border-red-500/40 bg-red-500/10 px-2.5 py-2 text-[11px] break-all text-red-400">
             {connectionsError}
@@ -604,12 +783,11 @@ export default function DbSidebar() {
                   />
                   <span className="truncate text-[12px] text-ink">{conn.name}</span>
                   {conn.readOnly && (
-                    <span
-                      title="只读连接"
-                      className="shrink-0 rounded border border-line px-1 text-[9px] leading-[14px] text-muted"
-                    >
-                      只读
-                    </span>
+                    <DbReadOnlyIcon
+                      testId="db-conn-readonly-icon"
+                      reason="只读连接"
+                      className="h-[16px] w-[16px]"
+                    />
                   )}
                   {conn.passwordRequired && (
                     <span
@@ -686,7 +864,7 @@ export default function DbSidebar() {
               {open && (
                 <div className="mt-0.5 ml-5 border-l border-line pl-2" data-testid="db-databases">
                   <div className="flex items-center gap-1.5 py-1 pl-1 text-[10px] text-muted/80">
-                    <span>{kindShort(conn.kind)}</span>
+                    <DbKindBadge kind={conn.kind} className="h-[15px] w-[15px]" />
                     <span className="truncate">{connectionTarget(conn)}</span>
                     {conn.source && (
                       <span
@@ -726,6 +904,9 @@ export default function DbSidebar() {
                         onOpenData={(database, table) => handleOpenData(conn.id, database, table)}
                         onOpenStructure={(database, table) =>
                           handleOpenStructure(conn.id, database, table)
+                        }
+                        onExport={(database, table, format) =>
+                          handleExport(conn.id, database, table, format)
                         }
                       />
                     ))}

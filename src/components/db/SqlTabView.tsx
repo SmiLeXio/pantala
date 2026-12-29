@@ -19,6 +19,7 @@ import {
 } from "../../lib/dbSql";
 import { useDbStore, type SqlDbTab } from "../../stores/db";
 import { useWorkspace } from "../../stores/workspace";
+import { DbKindBadge, DbReadOnlyIcon } from "./DbKindBadge";
 import { ResultGrid, type CellPos } from "./ResultGrid";
 import { SqlEditor, type SqlSelectionInfo } from "./SqlEditor";
 
@@ -47,11 +48,42 @@ function ResultBody({
 }) {
   const result = tab.results[activeIndex] ?? null;
   const settings = useWorkspace((s) => s.settings);
+  const setDbStatus = useWorkspace((s) => s.setDbStatus);
   const [selected, setSelected] = useState<CellPos | null>(null);
 
   useEffect(() => {
     setSelected(null);
   }, [result?.id]);
+
+  const gridVisible = !!(
+    result &&
+    result.ok &&
+    result.result &&
+    result.result.kind !== "write"
+  );
+
+  useEffect(() => {
+    if (gridVisible) return;
+    if (!result) {
+      setDbStatus({
+        left: tab.running ? "正在执行 SQL…" : "SQL 编辑器",
+        right: tab.running ? "等待结果" : "Ctrl+Enter 运行当前语句",
+      });
+    } else if (!result.ok || !result.result) {
+      setDbStatus({
+        left:
+          result.code === "DB.CANCELLED"
+            ? `查询已取消 · 第 ${result.line} 行`
+            : `执行失败 · 第 ${result.line} 行`,
+        right: `${result.elapsedMs} ms`,
+      });
+    } else {
+      setDbStatus({
+        left: `影响 ${result.result.affectedRows ?? 0} 行 · ${result.result.elapsedMs} ms`,
+        right: `写操作 · 第 ${result.line} 行`,
+      });
+    }
+  }, [gridVisible, result, tab.running, setDbStatus]);
 
   if (!result) {
     if (tab.running) {
@@ -171,7 +203,8 @@ function ResultBody({
           onSelect={setSelected}
           emptyText="查询没有返回数据"
           testId="db-sql-grid"
-          footerNote={`${res.rows.length} 行 · ${res.elapsedMs} ms`}
+          footerNote={`${res.elapsedMs} ms · 第 ${result.line} 行`}
+          onStatusChange={setDbStatus}
         />
       )}
     </div>
@@ -287,6 +320,7 @@ export function SqlTabView({ tab }: { tab: SqlDbTab }) {
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-panel/60 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="text-[11px] text-muted">连接</span>
+          {conn && <DbKindBadge kind={conn.kind} className="h-[17px] w-[17px]" />}
           <select
             aria-label="SQL 标签连接"
             data-testid="db-sql-connection"
@@ -299,22 +333,20 @@ export function SqlTabView({ tab }: { tab: SqlDbTab }) {
             {!conn && connections.length > 0 && <option value="">请选择连接</option>}
             {connections.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name} ({c.kind === "sqlite" ? "SQLite" : c.kind === "mysql" ? "MySQL" : "PostgreSQL"})
+                {c.name}
               </option>
             ))}
           </select>
           {writeBlocked && (
-            <span
-              data-testid="db-sql-readonly-badge"
-              title={
+            <DbReadOnlyIcon
+              testId="db-sql-readonly-badge"
+              reason={
                 conn?.readOnly
                   ? "该连接设置为只读，写操作会被拒绝"
                   : "全局默认只读，可在设置中开启「允许数据库写操作」"
               }
-              className="rounded border border-amber-500/40 px-1.5 py-0.5 text-[10px] text-amber-400"
-            >
-              只读
-            </span>
+              className="h-[17px] w-[17px]"
+            />
           )}
           <span className="hidden text-[10px] text-muted/70 lg:inline">
             上限 {settings.dbMaxRows} 行 · 超时 {Math.round(settings.dbQueryTimeoutMs / 1000)}s
