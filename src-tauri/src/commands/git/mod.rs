@@ -7,16 +7,18 @@ mod cmd;
 mod error;
 mod outlog;
 mod queue;
+mod read;
 mod types;
 
-use std::collections::HashMap;
-use std::io::Read;
+use self::read::{
+    detect_operation, has_head, head_commit_id, local_branch_exists, remote_branch_exists,
+    status_entries, worktree_dirty,
+};
+
 use std::path::Path;
 
-use git2::{ErrorCode, Repository, Status, StatusOptions};
-
 use self::cmd::{combined_output, run_ok as cmd_run_ok, GitOutput};
-pub use self::error::{GitAction, GitError};
+pub use self::error::GitError;
 pub use self::types::*;
 
 pub fn truncate_detail(text: &str) -> String {
@@ -54,112 +56,9 @@ fn git_ok(repo: &str, args: &[&str], action: &str) -> Result<GitOutput, GitError
     cmd_run_ok(repo, args, action, false)
 }
 
-fn repo_git_dir(repo: &str) -> Option<std::path::PathBuf> {
-    if let Ok(repository) = Repository::open(repo) {
-        let git_dir = repository.path().to_path_buf();
-        if git_dir.is_dir() {
-            return Some(git_dir);
-        }
-    }
-    let fallback = Path::new(repo).join(".git");
-    fallback.is_dir().then_some(fallback)
-}
-
-fn detect_operation(repo: &str) -> Option<String> {
-    // `Repository::open` resolves linked worktrees (where `.git` is a file) to
-    // the real gitdir, so merge/rebase state is detected there too.
-    let git_dir = repo_git_dir(repo)?;
-    if git_dir.join("MERGE_HEAD").exists() {
-        Some("merge".to_string())
-    } else if git_dir.join("rebase-merge").is_dir() || git_dir.join("rebase-apply").is_dir() {
-        Some("rebase".to_string())
-    } else if git_dir.join("CHERRY_PICK_HEAD").exists() {
-        Some("cherry-pick".to_string())
-    } else {
-        None
-    }
-}
-
 fn join_rel(repo: &str, rel: &str) -> String {
     let p = Path::new(repo).join(rel);
     p.to_string_lossy().into_owned()
-}
-
-fn parse_status_entries(_repo: &str, text: &str) -> (Vec<GitChange>, Vec<GitChange>, Vec<GitChange>, Vec<GitChange>) {
-    let mut staged = Vec::new();
-    let mut unstaged = Vec::new();
-    let mut untracked = Vec::new();
-    let mut conflicted = Vec::new();
-    for entry in text.split('\0') {
-        if entry.is_empty() || entry.starts_with("##") {
-            continue;
-        }
-        let bytes = entry.as_bytes();
-        if bytes.len() < 4 {
-            continue;
-        }
-        let x = bytes[0] as char;
-        let y = bytes[1] as char;
-        let path = entry[3..].to_string();
-        let is_conflict = matches!(
-            (x, y),
-            ('D', 'D') | ('A', 'U') | ('U', 'D') | ('U', 'A') | ('D', 'U') | ('A', 'A') | ('U', 'U')
-        );
-        if is_conflict {
-            conflicted.push(GitChange {
-                path,
-                status: "!".to_string(),
-            });
-            continue;
-        }
-        if x == '?' && y == '?' {
-            untracked.push(GitChange {
-                path,
-                status: "?".to_string(),
-            });
-            continue;
-        }
-        if x != ' ' && x != '?' {
-            staged.push(GitChange {
-                path: path.clone(),
-                status: x.to_string(),
-            });
-        }
-        if y != ' ' && y != '?' {
-            unstaged.push(GitChange {
-                path,
-                status: y.to_string(),
-            });
-        }
-    }
-    (staged, unstaged, untracked, conflicted)
-}
-
-fn status_entries(repo: &str) -> Result<(Vec<GitChange>, Vec<GitChange>, Vec<GitChange>, Vec<GitChange>), GitError> {
-    let out = git_ok(
-        repo,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-        "读取状态",
-    )?;
-    Ok(parse_status_entries(repo, &out.stdout))
-}
-
-fn has_head(repo: &str) -> bool {
-    run_git(repo, &["rev-parse", "--verify", "-q", "HEAD"])
-        .map(|o| o.ok)
-        .unwrap_or(false)
-}
-
-fn local_branch_exists(repo: &str, name: &str) -> bool {
-    run_git(repo, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{}", name)])
-        .map(|o| o.ok)
-        .unwrap_or(false)
-}
-
-fn remote_branch_exists(repo: &str, name: &str) -> bool {
-    run_git(repo, &["show-ref", "--verify", "--quiet", &format!("refs/remotes/{}", name)])
-        .map(|o| o.ok)
-        .unwrap_or(false)
 }
 
 fn validate_branch_name(name: &str) -> Result<String, GitError> {
@@ -178,6 +77,64 @@ pub fn init_git_state(app: tauri::AppHandle) -> std::sync::Arc<queue::GitState> 
     let state = queue::GitState::new(app);
     queue::init(state.clone());
     state
+}
+
+#[tauri::command]
+pub async fn git_find_repo(path: String) -> Option<String> {
+    read::git_find_repo(path).await
+}
+
+#[tauri::command]
+pub async fn git_status(repo: String) -> Result<GitRepoStatus, GitError> {
+    read::git_status(repo).await
+}
+
+#[tauri::command]
+pub async fn git_branches(repo: String) -> Result<Vec<GitBranch>, GitError> {
+    read::git_branches(repo).await
+}
+
+#[tauri::command]
+pub async fn git_worktrees(repo: String) -> Result<Vec<GitWorktree>, GitError> {
+    read::git_worktrees(repo).await
+}
+
+#[tauri::command]
+pub async fn git_change_stats(
+    repo: String,
+    untracked: Vec<String>,
+) -> Result<Vec<GitFileStat>, GitError> {
+    read::git_change_stats(repo, untracked).await
+}
+
+#[tauri::command]
+pub async fn git_commit_files(repo: String, hash: String) -> Result<Vec<GitChange>, GitError> {
+    read::git_commit_files(repo, hash).await
+}
+
+#[tauri::command]
+pub async fn git_log(repo: String, limit: Option<u32>) -> Result<Vec<GitCommit>, GitError> {
+    read::git_log(repo, limit).await
+}
+
+#[tauri::command]
+pub async fn git_diff(
+    repo: String,
+    path: String,
+    mode: String,
+    rev: Option<String>,
+) -> Result<String, GitError> {
+    read::git_diff(repo, path, mode, rev).await
+}
+
+#[tauri::command]
+pub async fn git_file_pair(
+    repo: String,
+    path: String,
+    mode: String,
+    rev: Option<String>,
+) -> Result<GitFilePair, GitError> {
+    read::git_file_pair(repo, path, mode, rev).await
 }
 
 /// List recent Git command output entries (oldest first).
@@ -200,207 +157,6 @@ fn git_error(action: &str, detail: &str) -> GitError {
     GitError::classify(action, detail)
 }
 
-fn worktree_dirty(repo: &str) -> Result<bool, GitError> {
-    let (staged, unstaged, untracked, conflicted) = status_entries(repo)?;
-    Ok(!staged.is_empty() || !unstaged.is_empty() || !untracked.is_empty() || !conflicted.is_empty())
-}
-
-#[tauri::command]
-pub async fn git_find_repo(path: String) -> Option<String> {
-    // Pure read: discover the worktree in-process instead of spawning git.
-    let repo = Repository::discover(Path::new(&path)).ok()?;
-    let workdir = repo.workdir()?;
-    let text = native_path(&workdir.to_string_lossy());
-    let trimmed = text.trim_end_matches(['\\', '/']);
-    if trimmed.is_empty() {
-        Some(text)
-    } else if trimmed.ends_with(':') {
-        // Drive root (e.g. `C:`): keep the separator.
-        Some(format!("{}\\", trimmed))
-    } else {
-        Some(trimmed.to_string())
-    }
-}
-
-#[tauri::command]
-pub async fn git_status(repo: String) -> Result<GitRepoStatus, GitError> {
-    // Read side uses libgit2 (in-process, no CLI spawn): status of a large
-    // worktree stays well under the 150 ms budget. Write/network operations
-    // keep using the system git CLI for credential helpers and hooks.
-    let repository = Repository::open(&repo)
-        .map_err(|e| git_error("读取状态", e.message()))?;
-
-    let mut opts = StatusOptions::new();
-    opts.include_untracked(true)
-        .recurse_untracked_dirs(true)
-        .include_ignored(false)
-        .include_unmodified(false)
-        .exclude_submodules(true)
-        .renames_head_to_index(false)
-        .renames_index_to_workdir(false)
-        .no_refresh(true)
-        .update_index(false);
-    let statuses = repository
-        .statuses(Some(&mut opts))
-        .map_err(|e| git_error("读取状态", e.message()))?;
-
-    let mut staged = Vec::new();
-    let mut unstaged = Vec::new();
-    let mut untracked = Vec::new();
-    let mut conflicted = Vec::new();
-
-    for entry in statuses.iter() {
-        let s = entry.status();
-        let path = match entry.path() {
-            Ok(p) => p.to_string(),
-            Err(_) => String::from_utf8_lossy(entry.path_bytes()).into_owned(),
-        };
-        if s.contains(Status::CONFLICTED) {
-            conflicted.push(GitChange {
-                path,
-                status: "!".to_string(),
-            });
-            continue;
-        }
-
-        let index_status = if s.contains(Status::INDEX_NEW) {
-            Some("A")
-        } else if s.contains(Status::INDEX_MODIFIED) {
-            Some("M")
-        } else if s.contains(Status::INDEX_DELETED) {
-            Some("D")
-        } else if s.contains(Status::INDEX_RENAMED) {
-            Some("R")
-        } else if s.contains(Status::INDEX_TYPECHANGE) {
-            Some("T")
-        } else {
-            None
-        };
-        let wt_status = if s.contains(Status::WT_NEW) {
-            Some("?")
-        } else if s.contains(Status::WT_MODIFIED) {
-            Some("M")
-        } else if s.contains(Status::WT_DELETED) {
-            Some("D")
-        } else if s.contains(Status::WT_RENAMED) {
-            Some("R")
-        } else if s.contains(Status::WT_TYPECHANGE) {
-            Some("T")
-        } else if s.contains(Status::WT_UNREADABLE) {
-            Some("M")
-        } else {
-            None
-        };
-
-        if let Some(x) = index_status {
-            staged.push(GitChange {
-                path: path.clone(),
-                status: x.to_string(),
-            });
-        }
-        match wt_status {
-            Some("?") if index_status.is_none() => untracked.push(GitChange {
-                path,
-                status: "?".to_string(),
-            }),
-            Some(y) if y != "?" => unstaged.push(GitChange {
-                path,
-                status: y.to_string(),
-            }),
-            _ => {}
-        }
-    }
-
-    let branch: String;
-    let mut oid = String::new();
-    let mut detached = false;
-    let mut upstream: Option<String> = None;
-    let (mut ahead, mut behind) = (0i64, 0i64);
-    let mut local_oid = None;
-
-    match repository.head() {
-        Ok(head) => {
-            if let Some(target) = head.target() {
-                local_oid = Some(target);
-                oid = target.to_string();
-            } else if let Ok(commit) = head.peel_to_commit() {
-                local_oid = Some(commit.id());
-                oid = commit.id().to_string();
-            }
-            if head.is_branch() {
-                branch = head.shorthand().unwrap_or("").to_string();
-                if let Ok(up_ref) = repository.branch_upstream_name(head.name().unwrap_or("")) {
-                    if let Ok(up_name) = up_ref.as_str() {
-                        let short = up_name
-                            .strip_prefix("refs/remotes/")
-                            .or_else(|| up_name.strip_prefix("refs/heads/"))
-                            .unwrap_or(up_name);
-                        if !short.is_empty() {
-                            upstream = Some(short.to_string());
-                        }
-                    }
-                }
-                if let (Some(local), Ok(up_ref)) = (
-                    local_oid,
-                    repository.branch_upstream_name(head.name().unwrap_or("")),
-                ) {
-                    if let Some(up_oid) = up_ref
-                        .as_str()
-                        .ok()
-                        .and_then(|n| repository.refname_to_id(n).ok())
-                    {
-                        if let Ok((a, b)) = repository.graph_ahead_behind(local, up_oid) {
-                            ahead = a as i64;
-                            behind = b as i64;
-                        }
-                    }
-                }
-            } else {
-                detached = true;
-                if oid.len() >= 7 {
-                    branch = oid[..7].to_string();
-                } else if oid.is_empty() {
-                    branch = "(无提交)".to_string();
-                } else {
-                    branch = oid.clone();
-                }
-            }
-        }
-        Err(e) if e.code() == ErrorCode::UnbornBranch => {
-            // No commit yet: keep the symbolic branch name (e.g. `main`),
-            // matching `git status --branch`.
-            branch = repository
-                .find_reference("HEAD")
-                .ok()
-                .and_then(|r| {
-                    r.symbolic_target()
-                        .ok()
-                        .flatten()
-                        .map(|t| t.strip_prefix("refs/heads/").unwrap_or(t).to_string())
-                })
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| "(无提交)".to_string());
-        }
-        Err(e) => return Err(git_error("读取状态", e.message())),
-    }
-
-    let operation = detect_operation(&repo);
-    Ok(GitRepoStatus {
-        root: repo,
-        branch,
-        detached,
-        upstream,
-        ahead,
-        behind,
-        staged,
-        unstaged,
-        untracked,
-        conflicted,
-        operation,
-    })
-}
-
-/// Abort the in-progress merge / rebase / cherry-pick so the worktree returns to a clean state.
 #[tauri::command]
 pub async fn git_abort_operation(repo: String) -> Result<String, GitError> {
     let op = detect_operation(&repo).ok_or_else(|| {
@@ -415,23 +171,6 @@ pub async fn git_abort_operation(repo: String) -> Result<String, GitError> {
     Ok(msg.to_string())
 }
 
-fn head_commit_id(repo: &str) -> Option<String> {
-    if !has_head(repo) {
-        return None;
-    }
-    run_git(repo, &["rev-parse", "--verify", "-q", "HEAD"])
-        .ok()
-        .filter(|out| out.ok)
-        .map(|out| out.stdout.trim().to_string())
-        .filter(|id| !id.is_empty())
-}
-
-/// Merge a local branch into the current branch using `git merge --no-edit`
-/// (system `git`; `run_raw` already sets `GIT_MERGE_AUTOEDIT=no`).
-///
-/// Merge conflicts are a normal outcome and return `status: "conflict"` with
-/// the conflicted file list and `operation: "merge"` instead of an error, so
-/// the frontend can show the conflict UI and keep `git_abort_operation` usable.
 #[tauri::command]
 pub async fn git_merge(repo: String, branch: String) -> Result<GitMergeResult, GitError> {
     let branch = validate_branch_name(&branch)?;
@@ -566,67 +305,6 @@ pub async fn git_merge(repo: String, branch: String) -> Result<GitMergeResult, G
 }
 
 #[tauri::command]
-pub async fn git_branches(repo: String) -> Result<Vec<GitBranch>, GitError> {
-    let fmt = "%(refname)%09%(refname:short)%09%(objectname:short)%09%(HEAD)%09%(upstream:short)%09%(subject)";
-    let out = git_ok(
-        &repo,
-        &[
-            "for-each-ref",
-            &format!("--format={}", fmt),
-            "refs/heads",
-            "refs/remotes",
-        ],
-        "读取分支",
-    )?;
-    let mut branches = Vec::new();
-    for line in out.stdout.lines() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let mut parts = line.splitn(6, '\t');
-        let full = parts.next().unwrap_or("").trim();
-        let name = parts.next().unwrap_or("").trim().to_string();
-        if name.is_empty() {
-            continue;
-        }
-        let short_hash = parts.next().unwrap_or("").trim().to_string();
-        let current = parts.next().unwrap_or("").trim() == "*";
-        let upstream = parts.next().unwrap_or("").trim().to_string();
-        let subject = parts.next().unwrap_or("").trim().to_string();
-        if full.starts_with("refs/heads/") {
-            branches.push(GitBranch {
-                name,
-                short_hash,
-                current,
-                upstream: if upstream.is_empty() { None } else { Some(upstream) },
-                subject,
-                remote: false,
-                local_name: None,
-            });
-        } else if full.starts_with("refs/remotes/") {
-            if name == "HEAD" || name.ends_with("/HEAD") {
-                continue;
-            }
-            let local_name = name.split_once('/').map(|(_, rest)| rest.to_string());
-            if let Some(ref local) = local_name {
-                if local.is_empty() {
-                    continue;
-                }
-            }
-            branches.push(GitBranch {
-                name,
-                short_hash,
-                current: false,
-                upstream: if upstream.is_empty() { None } else { Some(upstream) },
-                subject,
-                remote: true,
-                local_name,
-            });
-        }
-    }
-    Ok(branches)
-}
-
 fn canonical_or_norm(path: &str) -> String {
     match std::fs::canonicalize(path) {
         Ok(p) => p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase(),
@@ -711,13 +389,6 @@ fn parse_worktrees(text: &str, repo: &str) -> Vec<GitWorktree> {
         }
     }
     out
-}
-
-/// List every worktree registered for the repository containing `repo`.
-#[tauri::command]
-pub async fn git_worktrees(repo: String) -> Result<Vec<GitWorktree>, GitError> {
-    let out = git_ok(&repo, &["worktree", "list", "--porcelain"], "读取工作树")?;
-    Ok(parse_worktrees(&out.stdout, &repo))
 }
 
 fn worktree_error(code: &str, message: impl Into<String>, detail: Option<String>) -> GitError {
@@ -1133,383 +804,6 @@ pub async fn git_commit(repo: String, message: String, amend: bool) -> Result<St
     }
     let out = git_ok(&repo, &args, "提交")?;
     Ok(combined_output(&out))
-}
-
-fn parse_numstat_z(text: &str, map: &mut HashMap<String, (u32, u32)>) {
-    for entry in text.split('\0') {
-        if entry.is_empty() {
-            continue;
-        }
-        let mut parts = entry.splitn(3, '\t');
-        let add = parts.next().unwrap_or("");
-        let del = parts.next().unwrap_or("");
-        let path = parts.next().unwrap_or("");
-        if path.is_empty() {
-            continue;
-        }
-        let additions = add.parse::<u32>().ok();
-        let deletions = del.parse::<u32>().ok();
-        let slot = map.entry(path.to_string()).or_insert((0, 0));
-        // Binary files report `-` for both counts; keep a zero entry so the UI
-        // can still show a neutral "+0 -0" instead of omitting the stat.
-        if let Some(n) = additions {
-            slot.0 = slot.0.saturating_add(n);
-        }
-        if let Some(n) = deletions {
-            slot.1 = slot.1.saturating_add(n);
-        }
-    }
-}
-
-fn safe_relative_path(rel: &str) -> bool {
-    if rel.trim().is_empty() || rel.contains('\0') {
-        return false;
-    }
-    let p = Path::new(rel);
-    if p.is_absolute() {
-        return false;
-    }
-    !rel
-        .split(['/', '\\'])
-        .any(|part| part.is_empty() || part == ".." || part.ends_with(':'))
-}
-
-/// Count lines in an untracked file without loading it fully into memory.
-/// Files that look binary (NUL byte in the first chunk) report zero lines.
-fn count_file_lines(path: &Path) -> u32 {
-    let mut file = match std::fs::File::open(path) {
-        Ok(f) if f.metadata().map(|m| m.is_file()).unwrap_or(false) => f,
-        _ => return 0,
-    };
-    let mut buf = [0u8; 64 * 1024];
-    let mut lines: u32 = 0;
-    let mut last_byte: Option<u8> = None;
-    let mut saw_any = false;
-    loop {
-        let n = match file.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(_) => return 0,
-        };
-        saw_any = true;
-        let chunk = &buf[..n];
-        if chunk.contains(&0) {
-            return 0;
-        }
-        lines = lines.saturating_add(chunk.iter().filter(|&&b| b == b'\n').count() as u32);
-        last_byte = Some(chunk[n - 1]);
-    }
-    if !saw_any {
-        return 0;
-    }
-    if last_byte != Some(b'\n') {
-        lines = lines.saturating_add(1);
-    }
-    lines
-}
-
-/// Per-file added/deleted line counts for the current uncommitted changes
-/// (working tree compared with HEAD, including staged changes), plus line
-/// counts for the supplied untracked paths. Kept separate from `git_status`
-/// so the fast libgit2 status path stays free of CLI spawns.
-#[tauri::command]
-pub async fn git_change_stats(
-    repo: String,
-    untracked: Vec<String>,
-) -> Result<Vec<GitFileStat>, GitError> {
-    let mut map: HashMap<String, (u32, u32)> = HashMap::new();
-    if has_head(&repo) {
-        let out = git_ok(
-            &repo,
-            &["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "HEAD"],
-            "读取行数统计",
-        )?;
-        parse_numstat_z(&out.stdout, &mut map);
-    } else {
-        // Unborn branch: compare the index and worktree against the empty tree.
-        for args in [
-            vec!["diff", "--cached", "--numstat", "-z", "--no-renames", "--no-ext-diff"],
-            vec!["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff"],
-        ] {
-            if let Ok(out) = run_git(&repo, &args) {
-                if out.ok {
-                    parse_numstat_z(&out.stdout, &mut map);
-                }
-            }
-        }
-    }
-    for rel in untracked {
-        if !safe_relative_path(&rel) {
-            continue;
-        }
-        let additions = count_file_lines(&Path::new(&repo).join(&rel));
-        map.entry(rel).or_insert((additions, 0));
-    }
-    let mut stats: Vec<GitFileStat> = map
-        .into_iter()
-        .map(|(path, (additions, deletions))| GitFileStat {
-            path,
-            additions,
-            deletions,
-        })
-        .collect();
-    stats.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(stats)
-}
-
-#[tauri::command]
-pub async fn git_commit_files(repo: String, hash: String) -> Result<Vec<GitChange>, GitError> {
-    let out = git_ok(
-        &repo,
-        &[
-            "diff-tree",
-            "--root",
-            "--no-commit-id",
-            "--name-status",
-            "-r",
-            "-z",
-            "--no-renames",
-            &hash,
-        ],
-        "读取提交文件",
-    )?;
-    let mut tokens = out.stdout.split('\0');
-    let mut files = Vec::new();
-    loop {
-        let status = match tokens.next() {
-            Some(s) if !s.is_empty() => s,
-            Some(_) => continue,
-            None => break,
-        };
-        let path = match tokens.next() {
-            Some(p) if !p.is_empty() => p.to_string(),
-            _ => break,
-        };
-        files.push(GitChange {
-            path,
-            status: status.chars().next().unwrap_or('M').to_string(),
-        });
-    }
-    Ok(files)
-}
-
-#[tauri::command]
-pub async fn git_log(repo: String, limit: Option<u32>) -> Result<Vec<GitCommit>, GitError> {
-    let n = limit.unwrap_or(60).clamp(1, 500);
-    let format = "%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%P%x1f%D%x1f%s%x1e";
-    let out = run_git(
-        &repo,
-        &[
-            "log",
-            &format!("-n{}", n),
-            "--date=iso-strict",
-            &format!("--format={}", format),
-        ],
-    )?;
-    if !out.ok {
-        let lower = out.stderr.to_lowercase();
-        if lower.contains("does not have any commits")
-            || lower.contains("bad default revision")
-            || lower.contains("unknown revision")
-            || lower.contains("ambiguous argument")
-        {
-            return Ok(Vec::new());
-        }
-        return Err(git_error("读取历史", &out.stderr));
-    }
-    let mut commits = Vec::new();
-    for record in out.stdout.split('\x1e') {
-        let record = record.trim_start_matches(['\n', '\r']);
-        if record.is_empty() {
-            continue;
-        }
-        let mut parts = record.splitn(8, '\x1f');
-        let hash = parts.next().unwrap_or("").trim().to_string();
-        if hash.is_empty() {
-            continue;
-        }
-        let short_hash = parts.next().unwrap_or("").trim().to_string();
-        let author = parts.next().unwrap_or("").trim().to_string();
-        let email = parts.next().unwrap_or("").trim().to_string();
-        let date = parts.next().unwrap_or("").trim().to_string();
-        let parents = parts
-            .next()
-            .unwrap_or("")
-            .split_whitespace()
-            .map(str::to_string)
-            .collect();
-        let refs = parts
-            .next()
-            .unwrap_or("")
-            .split(',')
-            .map(|r| r.trim().to_string())
-            .filter(|r| !r.is_empty())
-            .collect();
-        let subject = parts.next().unwrap_or("").trim().to_string();
-        commits.push(GitCommit {
-            hash,
-            short_hash,
-            author,
-            email,
-            date,
-            parents,
-            refs,
-            subject,
-        });
-    }
-    Ok(commits)
-}
-
-fn synthetic_untracked_patch(rel: &str, content: &str) -> String {
-    if content.is_empty() {
-        return format!(
-            "diff --git a/{0} b/{0}\nnew file mode 100644\n--- /dev/null\n+++ b/{0}\n",
-            rel
-        );
-    }
-    let mut body = String::new();
-    let lines: Vec<&str> = content.split('\n').collect();
-    let trailing_newline = content.ends_with('\n');
-    let count = if trailing_newline { lines.len() - 1 } else { lines.len() };
-    for (i, line) in lines.iter().enumerate() {
-        if i == lines.len() - 1 && trailing_newline {
-            break;
-        }
-        body.push('+');
-        body.push_str(line.strip_suffix('\r').unwrap_or(line));
-        body.push('\n');
-    }
-    if !trailing_newline {
-        body.push_str("\\ No newline at end of file\n");
-    }
-    format!(
-        "diff --git a/{0} b/{0}\nnew file mode 100644\n--- /dev/null\n+++ b/{0}\n@@ -0,0 +1,{1} @@\n{2}",
-        rel, count, body
-    )
-}
-
-fn read_worktree_text(repo: &str, rel: &str) -> String {
-    let abs = join_rel(repo, rel);
-    std::fs::read(abs)
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .unwrap_or_default()
-}
-
-fn git_show_blob(repo: &str, spec: &str) -> Option<String> {
-    let out = run_git(repo, &["show", spec]).ok()?;
-    if out.ok {
-        Some(out.stdout)
-    } else {
-        None
-    }
-}
-
-fn normalized_rev(rev: &str) -> Result<String, GitError> {
-    let rev = rev.trim();
-    if rev.is_empty() || rev.starts_with('-') || rev.contains(char::is_whitespace) {
-        return Err(GitError::invalid("无效的提交标识"));
-    }
-    Ok(rev.to_string())
-}
-
-#[tauri::command]
-pub async fn git_diff(repo: String, path: String, mode: String, rev: Option<String>) -> Result<String, GitError> {
-    match mode.as_str() {
-        "staged" => {
-            let out = git_ok(
-                &repo,
-                &["diff", "--cached", "--no-color", "--no-ext-diff", "--no-renames", "--", &path],
-                "读取差异",
-            )?;
-            Ok(out.stdout)
-        }
-        "unstaged" => {
-            let out = git_ok(
-                &repo,
-                &["diff", "--no-color", "--no-ext-diff", "--no-renames", "--", &path],
-                "读取差异",
-            )?;
-            Ok(out.stdout)
-        }
-        "untracked" | "conflict" => Ok(synthetic_untracked_patch(&path, &read_worktree_text(&repo, &path))),
-        "commit" => {
-            let rev = normalized_rev(rev.as_deref().unwrap_or(""))?;
-            let out = git_ok(
-                &repo,
-                &[
-                    "show",
-                    "--format=",
-                    "--no-color",
-                    "--no-ext-diff",
-                    "--no-renames",
-                    &rev,
-                    "--",
-                    &path,
-                ],
-                "读取提交差异",
-            )?;
-            Ok(out.stdout)
-        }
-        _ => Err(GitError::invalid("未知的差异模式")),
-    }
-}
-
-#[tauri::command]
-pub async fn git_file_pair(
-    repo: String,
-    path: String,
-    mode: String,
-    rev: Option<String>,
-) -> Result<GitFilePair, GitError> {
-    match mode.as_str() {
-        "staged" => Ok(GitFilePair {
-            old: git_show_blob(&repo, &format!("HEAD:{}", path)).unwrap_or_default(),
-            new: git_show_blob(&repo, &format!(":{}", path)).unwrap_or_default(),
-            old_label: "HEAD".to_string(),
-            new_label: "暂存区".to_string(),
-        }),
-        "unstaged" => Ok(GitFilePair {
-            old: git_show_blob(&repo, &format!(":{}", path)).unwrap_or_default(),
-            new: read_worktree_text(&repo, &path),
-            old_label: "暂存区".to_string(),
-            new_label: "工作区".to_string(),
-        }),
-        "untracked" => Ok(GitFilePair {
-            old: String::new(),
-            new: read_worktree_text(&repo, &path),
-            old_label: "/dev/null".to_string(),
-            new_label: "工作区".to_string(),
-        }),
-        "conflict" => Ok(GitFilePair {
-            old: String::new(),
-            new: read_worktree_text(&repo, &path),
-            old_label: "冲突".to_string(),
-            new_label: "工作区（含冲突标记）".to_string(),
-        }),
-        "commit" => {
-            let rev = normalized_rev(rev.as_deref().unwrap_or(""))?;
-            let has_parent = run_git(&repo, &["rev-parse", "--verify", "-q", &format!("{}^", rev)])
-                .map(|o| o.ok)
-                .unwrap_or(false);
-            let old = if has_parent {
-                git_show_blob(&repo, &format!("{}^:{}", rev, path)).unwrap_or_default()
-            } else {
-                String::new()
-            };
-            let new = git_show_blob(&repo, &format!("{}:{}", rev, path)).unwrap_or_default();
-            Ok(GitFilePair {
-                old,
-                new,
-                old_label: if has_parent {
-                    format!("{}^", rev.chars().take(7).collect::<String>())
-                } else {
-                    "/dev/null".to_string()
-                },
-                new_label: rev.chars().take(7).collect::<String>(),
-            })
-        }
-        _ => Err(GitError::invalid("未知的差异模式")),
-    }
 }
 
 #[tauri::command]

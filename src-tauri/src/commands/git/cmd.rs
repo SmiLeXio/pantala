@@ -220,6 +220,12 @@ fn failure_detail(out: &GitOutput) -> &str {
     }
 }
 
+pub fn classify_failure(action: &str, out: &GitOutput) -> GitError {
+    let err = GitError::classify(action, failure_detail(out)).with_outlog(out.outlog_id);
+    record_error(out, &err);
+    err
+}
+
 /// Run a command and classify a non-zero exit into a user-facing `GitError`.
 pub fn run_ok(repo: &str, args: &[&str], action: &str, read_only: bool) -> Result<GitOutput, GitError> {
     let out = run(repo, args, read_only)?;
