@@ -307,7 +307,8 @@ export const useTerminals = create<TerminalState>((set, get) => {
     },
 
     setVisible(visible) {
-      if (!visible && get().tabs.length === 0) return;
+      // The dock is shared with the Git output tab, so it may be hidden even
+      // when no terminal tabs are open.
       set({ visible });
     },
 

@@ -240,6 +240,7 @@ export function TerminalDock() {
   const outputOpen = useGit((s) => s.outputOpen);
   const outputActive = useGit((s) => s.outputActive);
   const setOutputActive = useGit((s) => s.setOutputActive);
+  const closeOutput = useGit((s) => s.closeOutput);
 
   const roots = useWorkspace((s) => s.roots);
   const activeRootPath = useWorkspace((s) => s.activeRootPath);
@@ -394,6 +395,8 @@ export function TerminalDock() {
                     onClick={(event) => {
                       event.stopPropagation();
                       void closeTab(tab.id);
+                      // Keep the dock visible for the Git output tab when the last shell closes.
+                      if (tabs.length === 1 && outputOpen) setVisible(true);
                     }}
                     className="ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted opacity-0 group-hover:opacity-100 hover:bg-line hover:text-ink"
                   >
@@ -417,7 +420,7 @@ export function TerminalDock() {
                     setOutputActive(true);
                   }
                 }}
-                className={`flex h-6 max-w-44 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] transition-colors outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)] ${
+                className={`group flex h-6 max-w-44 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] transition-colors outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)] ${
                   showOutput
                     ? "bg-panel-2 text-ink shadow-[inset_0_0_0_1px_var(--color-line)]"
                     : "text-muted hover:bg-panel-2/60 hover:text-ink"
@@ -425,6 +428,19 @@ export function TerminalDock() {
               >
                 <UiIcon icon={CommandLineIcon} size={12} strokeWidth={1.7} className="shrink-0" />
                 <span className="truncate">Git 输出</span>
+                <button
+                  type="button"
+                  data-testid="git-output-tab-close"
+                  aria-label="关闭 Git 输出"
+                  title="关闭 Git 输出"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    closeOutput();
+                  }}
+                  className="ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted opacity-0 group-hover:opacity-100 hover:bg-line hover:text-ink"
+                >
+                  <UiIcon icon={Cancel01Icon} size={10} strokeWidth={2} />
+                </button>
               </div>
             )}
             <button
@@ -454,8 +470,8 @@ export function TerminalDock() {
             )}
             <button
               type="button"
-              aria-label="隐藏终端面板"
-              title="隐藏终端面板 (Ctrl+`)"
+              aria-label="隐藏底部面板"
+              title="隐藏底部面板 (Ctrl+`)"
               onClick={() => setVisible(false)}
               className="flex h-6 w-6 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-ink"
             >

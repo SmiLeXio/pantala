@@ -1,10 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  Cancel01Icon,
-  Copy01Icon,
-  Delete02Icon,
-  Refresh01Icon,
-} from "@hugeicons/core-free-icons";
+import { Copy01Icon, Delete02Icon, Refresh01Icon } from "@hugeicons/core-free-icons";
 
 import { UiIcon } from "../icons";
 import { notify } from "../../lib/notify";
@@ -112,15 +107,6 @@ export function GitOutputPanel() {
         >
           <UiIcon icon={Delete02Icon} size={12} strokeWidth={1.7} />
           清空
-        </button>
-        <button
-          type="button"
-          aria-label="关闭 Git 输出"
-          title="关闭 Git 输出"
-          onClick={() => useGit.getState().closeOutput()}
-          className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel-2 hover:text-ink"
-        >
-          <UiIcon icon={Cancel01Icon} size={13} strokeWidth={1.7} />
         </button>
       </div>
       <div ref={listRef} className="min-h-0 flex-1 overflow-auto">
