@@ -12,6 +12,7 @@ import {
   type ImportCandidate,
   type ImportScanResult,
 } from "../../lib/db";
+import { notify } from "../../lib/notify";
 import { formatError } from "../../lib/tauri";
 import { useDbStore } from "../../stores/db";
 import { DbKindBadge } from "./DbKindBadge";
@@ -53,12 +54,10 @@ export function ImportDialog({ onClose, onImported }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState<string | null>(null);
 
   const scan = useCallback(async () => {
     setLoading(true);
     setError(null);
-    setImportError(null);
     try {
       const scanResult = await dbScanLocalConnections();
       setResult(scanResult);
@@ -66,9 +65,14 @@ export function ImportDialog({ onClose, onImported }: Props) {
         new Set(scanResult.candidates.map((candidate, index) => candidateKey(candidate, index))),
       );
     } catch (err) {
-      setError(formatError(err));
+      const description = formatError(err);
+      setError(description);
       setResult(null);
       setSelected(new Set());
+      notify.error("扫描本机数据库连接失败", {
+        description,
+        key: "db-import-scan",
+      });
     } finally {
       setLoading(false);
     }
@@ -115,7 +119,6 @@ export function ImportDialog({ onClose, onImported }: Props) {
   const confirmImport = async () => {
     if (selectedCandidates.length === 0 || importing) return;
     setImporting(true);
-    setImportError(null);
     try {
       const chosen = selectedCandidates;
       const imported = await importCandidates(chosen);
@@ -123,7 +126,10 @@ export function ImportDialog({ onClose, onImported }: Props) {
       onImported({ imported, total: chosen.length, needsPassword });
       onClose();
     } catch (err) {
-      setImportError(formatError(err));
+      notify.error("导入连接失败", {
+        description: formatError(err),
+        key: "db-import-save",
+      });
     } finally {
       setImporting(false);
     }
@@ -186,14 +192,14 @@ export function ImportDialog({ onClose, onImported }: Props) {
 
           {!loading && error && (
             <div
-              className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2.5 text-[12px] break-all text-red-400"
+              className="rounded-md border border-line bg-panel/50 px-3 py-5 text-center text-[12px] text-muted"
               data-testid="db-import-error"
             >
-              {error}
+              <p>无法扫描本机数据库连接</p>
               <button
                 type="button"
                 onClick={() => void scan()}
-                className="ml-2 underline hover:text-red-300"
+                className="mt-2 rounded border border-line px-2.5 py-1 text-[11px] text-ink hover:bg-panel-2"
               >
                 重试
               </button>
@@ -328,14 +334,6 @@ export function ImportDialog({ onClose, onImported }: Props) {
                 </div>
               )}
 
-              {importError && (
-                <div
-                  className="mt-3 rounded border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-[11px] break-all text-red-400"
-                  data-testid="db-import-error"
-                >
-                  导入失败：{importError}
-                </div>
-              )}
             </>
           )}
         </div>

@@ -12,8 +12,8 @@ import {
   type DbConnection,
   type DbConnectionInput,
   type DbKind,
-  type DbTestResult,
 } from "../../lib/db";
+import { notify } from "../../lib/notify";
 import { formatError } from "../../lib/tauri";
 import { getDefaultPort, DB_COLORS, sourceLabel } from "./dbUi";
 import { useDbStore } from "../../stores/db";
@@ -48,7 +48,6 @@ export function ConnectionForm({ connection, onClose, onSaved }: Props) {
   const [note, setNote] = useState(connection?.note ?? "");
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [testResult, setTestResult] = useState<DbTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -107,7 +106,10 @@ export function ConnectionForm({ connection, onClose, onSaved }: Props) {
         }
       }
     } catch (err) {
-      setError(formatError(err));
+      notify.error("选择数据库文件失败", {
+        description: formatError(err),
+        key: "db-browse-sqlite",
+      });
     }
   };
 
@@ -121,19 +123,34 @@ export function ConnectionForm({ connection, onClose, onSaved }: Props) {
       });
       if (typeof selected === "string") setSslCaPath(selected);
     } catch (err) {
-      setError(formatError(err));
+      notify.error("选择证书文件失败", {
+        description: formatError(err),
+        key: "db-browse-ca",
+      });
     }
   };
 
   const handleTest = async () => {
     setTesting(true);
-    setError(null);
-    setTestResult(null);
     try {
       const result = await testConnection(buildInput());
-      setTestResult(result);
+      if (result.ok) {
+        notify.success(`${name.trim() || "数据库"} 连接成功`, {
+          description: `${result.serverVersion ? `${result.serverVersion} · ` : ""}${result.elapsedMs} ms`,
+          key: "db-connection-test",
+        });
+      } else {
+        notify.error(`${name.trim() || "数据库"} 连接失败`, {
+          description: result.message,
+          detail: `${result.elapsedMs} ms`,
+          key: "db-connection-test",
+        });
+      }
     } catch (err) {
-      setError(formatError(err));
+      notify.error(`${name.trim() || "数据库"} 连接失败`, {
+        description: formatError(err),
+        key: "db-connection-test",
+      });
     } finally {
       setTesting(false);
     }
@@ -155,7 +172,10 @@ export function ConnectionForm({ connection, onClose, onSaved }: Props) {
       onSaved?.(saved);
       onClose();
     } catch (err) {
-      setError(formatError(err));
+      notify.error("保存连接失败", {
+        description: formatError(err),
+        key: "db-save-connection",
+      });
     } finally {
       setSaving(false);
     }
@@ -398,23 +418,6 @@ export function ConnectionForm({ connection, onClose, onSaved }: Props) {
             />
           </div>
 
-          {testResult && (
-            <div
-              className={`rounded border px-3 py-2 text-[12px] ${
-                testResult.ok
-                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
-                  : "border-red-500/40 bg-red-500/10 text-red-400"
-              }`}
-              data-testid="db-test-result"
-            >
-              {testResult.ok ? "✓ 连接成功" : "✗ 连接失败"}
-              {testResult.serverVersion ? ` · 服务器版本 ${testResult.serverVersion}` : ""}
-              {` · ${testResult.elapsedMs} ms`}
-              {!testResult.ok && (
-                <div className="mt-1 break-all text-[11px] opacity-90">{testResult.message}</div>
-              )}
-            </div>
-          )}
           {error && (
             <div className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-[12px] text-red-400">
               {error}

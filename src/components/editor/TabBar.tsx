@@ -16,6 +16,7 @@ import { UiIcon, type IconSvgElement } from "../icons";
 
 import type { PaneId } from "../../lib/editorStates";
 import { rootForPath } from "../../lib/project";
+import { notify } from "../../lib/notify";
 import { copyText, formatError, revealInExplorer } from "../../lib/tauri";
 import { useWorkspace } from "../../stores/workspace";
 
@@ -48,7 +49,6 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
   const togglePinTab = useWorkspace((s) => s.togglePinTab);
   const promotePreviewTab = useWorkspace((s) => s.promotePreviewTab);
   const revealInExplorerView = useWorkspace((s) => s.revealInExplorerView);
-  const setStatus = useWorkspace((s) => s.setStatus);
   const setActiveTab = useWorkspace((s) => s.setActiveTab);
   const reorderTab = useWorkspace((s) => s.reorderTab);
   const toggleSplit = useWorkspace((s) => s.toggleSplit);
@@ -255,8 +255,10 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
         dividerBefore: true,
         run: act(() => {
           void copyText(menuTab.path)
-            .then(() => setStatus({ kind: "info", text: "已复制路径" }))
-            .catch((err) => setStatus({ kind: "error", text: formatError(err) }));
+            .then(() => notify.success("已复制路径"))
+            .catch((err) =>
+              notify.error("复制失败", { description: formatError(err), key: "tab-copy" }),
+            );
         }),
       },
       {
@@ -266,8 +268,10 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
         run: act(() => {
           if (!relPath) return;
           void copyText(relPath)
-            .then(() => setStatus({ kind: "info", text: "已复制相对路径" }))
-            .catch((err) => setStatus({ kind: "error", text: formatError(err) }));
+            .then(() => notify.success("已复制相对路径"))
+            .catch((err) =>
+              notify.error("复制失败", { description: formatError(err), key: "tab-copy" }),
+            );
         }),
       },
       {
@@ -276,7 +280,10 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
         dividerBefore: true,
         run: act(() => {
           void revealInExplorer(menuTab.path).catch((err) =>
-            setStatus({ kind: "error", text: formatError(err) }),
+            notify.error("在文件资源管理器中显示失败", {
+              description: formatError(err),
+              key: "tab-reveal",
+            }),
           );
         }),
       },

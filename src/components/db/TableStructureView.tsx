@@ -84,7 +84,16 @@ export function TableStructureView({ connectionId, database, schema, table }: Pr
             列 ({columnList.length})
           </h3>
           {(columns?.status === "error" || (columns?.error && columns.status !== "ok")) && (
-            <div className="mb-2 text-[11px] break-all text-red-400">{columns.error}</div>
+            <div className="mb-2 text-[11px] text-muted">
+              列信息读取失败，
+              <button
+                type="button"
+                onClick={() => void loadColumns(connectionId, database, schema, table, true)}
+                className="underline hover:text-ink"
+              >
+                重试
+              </button>
+            </div>
           )}
           <div className="overflow-hidden rounded-lg border border-line">
             <table className="w-full border-collapse text-left" data-testid="db-structure-columns">
@@ -145,7 +154,16 @@ export function TableStructureView({ connectionId, database, schema, table }: Pr
             索引 ({indexList.length})
           </h3>
           {(indexes?.status === "error" || (indexes?.error && indexes.status !== "ok")) && (
-            <div className="mb-2 text-[11px] break-all text-red-400">{indexes.error}</div>
+            <div className="mb-2 text-[11px] text-muted">
+              索引信息读取失败，
+              <button
+                type="button"
+                onClick={() => void loadIndexes(connectionId, database, schema, table, true)}
+                className="underline hover:text-ink"
+              >
+                重试
+              </button>
+            </div>
           )}
           <div className="overflow-hidden rounded-lg border border-line">
             <table className="w-full border-collapse text-left" data-testid="db-structure-indexes">

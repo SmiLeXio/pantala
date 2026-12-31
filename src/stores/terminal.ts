@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 
+import { notify } from "../lib/notify";
 import {
   formatError,
   terminalClose,
@@ -171,11 +172,16 @@ export const useTerminals = create<TerminalState>((set, get) => {
         ),
       }));
     } catch (err) {
+      const description = formatError(err);
       set((state) => ({
         tabs: state.tabs.map((tab) =>
-          tab.id === tabId ? { ...tab, error: formatError(err) } : tab,
+          tab.id === tabId ? { ...tab, error: description } : tab,
         ),
       }));
+      notify.error("终端启动失败", {
+        description,
+        key: `terminal-${tabId}`,
+      });
     }
   };
 

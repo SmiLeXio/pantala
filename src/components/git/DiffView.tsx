@@ -21,6 +21,7 @@ import {
 } from "../../lib/diff";
 import { gotoLineInPane } from "../../lib/editorStates";
 import { highlightLines } from "../../lib/highlight";
+import { notify } from "../../lib/notify";
 import { gitDiff, gitFilePair, type GitFilePair } from "../../lib/tauri";
 import { useResolvedDark } from "../../lib/theme";
 import { baseName, dirName, useGit, type GitDiffTarget } from "../../stores/git";
@@ -305,14 +306,18 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
         setLoaded({ target, patch, parsed, pair, oldHl, newHl });
       } catch (err) {
         if (cancelled) return;
-        setError(
+        const message =
           err && typeof err === "object" && "message" in err
             ? String((err as { message: string }).message) +
-                ((err as { detail?: string }).detail
-                  ? `（${(err as { detail?: string }).detail}）`
-                  : "")
-            : String(err),
-        );
+              ((err as { detail?: string }).detail
+                ? `（${(err as { detail?: string }).detail}）`
+                : "")
+            : String(err);
+        setError(message);
+        notify.error("加载差异失败", {
+          description: message,
+          key: `diff-${target.repo}-${target.path}-${target.mode}`,
+        });
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -500,8 +505,8 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
       >
         {loading && <div className="p-4 text-[13px] text-muted">正在加载差异…</div>}
         {error && (
-          <div className="flex flex-col items-start gap-2 p-4 text-[13px] text-red-400">
-            <span>{error}</span>
+          <div className="flex flex-col items-start gap-2 p-4 text-[13px] text-muted">
+            <span>无法显示该文件的差异。</span>
             <button
               type="button"
               aria-label="重试加载差异"

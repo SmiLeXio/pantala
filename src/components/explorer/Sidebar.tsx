@@ -4,6 +4,7 @@ import { FolderAddIcon, Settings01Icon } from "@hugeicons/core-free-icons";
 import { UiIcon } from "../icons";
 import { fuzzyMatch } from "../../lib/fuzzy";
 import { activeRootOf } from "../../lib/project";
+import { notify } from "../../lib/notify";
 import { copyText, formatError, revealInExplorer, type DirEntry } from "../../lib/tauri";
 import { useWorkspace, type RootFolder } from "../../stores/workspace";
 import { VirtualTree, type RowTarget } from "./VirtualTree";
@@ -69,8 +70,9 @@ function PromptDialog({
     try {
       await onSubmit(name);
       onClose();
-    } catch (err) {
-      setError(formatError(err));
+    } catch {
+      // Runtime failures are already shown as a toast by the workspace store;
+      // keep the dialog open so the user can adjust the name and retry.
     } finally {
       setBusy(false);
     }
@@ -136,18 +138,16 @@ function ConfirmDialog({
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }) {
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const confirm = async () => {
     if (busy) return;
     setBusy(true);
-    setError(null);
     try {
       await onConfirm();
       onClose();
-    } catch (err) {
-      setError(formatError(err));
+    } catch {
+      // The workspace store surfaces the failure via toast.
     } finally {
       setBusy(false);
     }
@@ -164,7 +164,6 @@ function ConfirmDialog({
       >
         <p className="text-sm font-medium text-ink">{title}</p>
         <p className="mt-2 text-[13px] leading-relaxed text-muted">{message}</p>
-        {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
         <div className="mt-4 flex justify-end gap-2 text-[13px]">
           <button
             type="button"
@@ -267,7 +266,6 @@ export function Sidebar() {
   const createDirIn = useWorkspace((s) => s.createDirIn);
   const renameEntry = useWorkspace((s) => s.renameEntry);
   const deleteEntry = useWorkspace((s) => s.deleteEntry);
-  const setStatus = useWorkspace((s) => s.setStatus);
   const revealRequest = useWorkspace((s) => s.revealRequest);
 
   const [filter, setFilter] = useState("");
@@ -306,15 +304,18 @@ export function Sidebar() {
     };
   }, [menu]);
 
-  const showError = (err: unknown) => setStatus({ kind: "error", text: formatError(err) });
+  const showError = (err: unknown) =>
+    notify.error("操作失败", { description: formatError(err), key: "explorer-action" });
 
   const handleReveal = (path: string) => {
     void revealInExplorer(path).catch(showError);
   };
   const handleCopy = (path: string) => {
     void copyText(path)
-      .then(() => setStatus({ kind: "info", text: "已复制路径" }))
-      .catch(showError);
+      .then(() => notify.success("已复制路径"))
+      .catch((err) =>
+        notify.error("复制失败", { description: formatError(err), key: "explorer-copy" }),
+      );
   };
 
   const menuItems: { label: string; run: () => void; danger?: boolean }[] = [];

@@ -38,6 +38,7 @@ import {
   type GitWorktree,
 } from "../lib/tauri";
 import { perfStat } from "../lib/perf";
+import { notify } from "../lib/notify";
 
 export type SidebarMode = "explorer" | "git" | "search" | "db";
 export type GitView = "changes" | "history";
@@ -61,19 +62,9 @@ export interface GitCommitDetailState {
   loading: boolean;
 }
 
-export interface GitNotice {
-  kind: "info" | "error";
-  text: string;
-}
-
 export type WorktreeRemoveOutcome =
   | { ok: true; message: string }
   | { ok: false; code: string; text: string };
-
-export interface GitToast {
-  kind: "info" | "error";
-  text: string;
-}
 
 export type MergeOutcome =
   | { ok: true; result: GitMergeResult }
@@ -98,8 +89,6 @@ interface GitState {
   worktrees: GitWorktree[];
   worktreesRepo: string | null;
   busy: string | null;
-  notice: GitNotice | null;
-  toast: GitToast | null;
 
   discover: (rootPaths: string[]) => Promise<void>;
   refresh: (repo?: string) => Promise<void>;
@@ -135,9 +124,6 @@ interface GitState {
   pruneWorktrees: (repo: string) => Promise<boolean>;
   /** Merge a local branch into the current branch and refresh status/log. */
   mergeBranch: (repo: string, branch: string) => Promise<MergeOutcome>;
-  /** Show a transient floating toast notification. */
-  showToast: (toast: GitToast) => void;
-  clearToast: () => void;
   stage: (repo: string, paths: string[]) => Promise<boolean>;
   unstage: (repo: string, paths: string[]) => Promise<boolean>;
   discard: (repo: string, paths: string[]) => Promise<boolean>;
@@ -153,7 +139,6 @@ interface GitState {
   pull: (repo: string) => Promise<boolean>;
   push: (repo: string) => Promise<boolean>;
   abortOperation: (repo: string) => Promise<boolean>;
-  clearNotice: () => void;
 }
 
 /** Normalise paths for prefix comparison (Windows case-insensitive). */
@@ -186,20 +171,19 @@ export function dirName(path: string): string {
   return parts.length > 1 ? parts.slice(0, -1).join("/") : "";
 }
 
-let noticeTimer: number | undefined;
-function setNotice(set: (partial: Partial<GitState>) => void, notice: GitNotice) {
-  set({ notice });
-  if (noticeTimer) window.clearTimeout(noticeTimer);
-  if (notice.kind === "info") {
-    noticeTimer = window.setTimeout(() => set({ notice: null }), 4000);
+function notifyFailure(label: string, err: unknown, key?: string) {
+  const appErr = err as Partial<AppError> | null;
+  if (appErr && typeof appErr.code === "string" && typeof appErr.message === "string") {
+    notify.error(appErr.message, {
+      detail: typeof appErr.detail === "string" && appErr.detail ? appErr.detail : undefined,
+      key: key ?? `git-${label}-${appErr.code}`,
+    });
+    return;
   }
-}
-
-let toastTimer: number | undefined;
-function pushToast(set: (partial: Partial<GitState>) => void, toast: GitToast) {
-  set({ toast });
-  if (toastTimer) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => set({ toast: null }), toast.kind === "error" ? 6000 : 4000);
+  notify.error(`${label}失败`, {
+    description: formatError(err),
+    key: key ?? `git-${label}`,
+  });
 }
 
 export const useGit = create<GitState>((set, get) => {
@@ -208,11 +192,11 @@ export const useGit = create<GitState>((set, get) => {
     try {
       const msg = await fn();
       if (typeof msg === "string" && msg) {
-        setNotice(set, { kind: "info", text: msg });
+        notify.success(msg);
       }
       return true;
     } catch (err) {
-      setNotice(set, { kind: "error", text: formatError(err) });
+      notifyFailure(label, err);
       return false;
     } finally {
       set({ busy: null });
@@ -230,7 +214,7 @@ export const useGit = create<GitState>((set, get) => {
         repos: { ...s.repos, [repo]: status },
       }));
     } catch (err) {
-      setNotice(set, { kind: "error", text: formatError(err) });
+      notifyFailure("刷新仓库状态", err, `git-refresh-${repo}`);
     }
   };
 
@@ -253,8 +237,6 @@ export const useGit = create<GitState>((set, get) => {
     worktrees: [],
     worktreesRepo: null,
     busy: null,
-    notice: null,
-    toast: null,
 
     async discover(rootPaths) {
       const pairs: [string, string][] = [];
@@ -390,10 +372,10 @@ export const useGit = create<GitState>((set, get) => {
         await gitApplyPatch(target.repo, patch, cached, reverse);
         await refreshRepo(target.repo);
         set((s) => ({ diffVersion: s.diffVersion + 1 }));
-        setNotice(set, { kind: "info", text: message });
+        notify.success(message);
         return true;
       } catch (err) {
-        setNotice(set, { kind: "error", text: formatError(err) });
+        notifyFailure("应用补丁", err);
         return false;
       } finally {
         set({ busy: null });
@@ -419,7 +401,7 @@ export const useGit = create<GitState>((set, get) => {
           set({ commitDetail: { ...current, files, loading: false } });
         }
       } catch (err) {
-        setNotice(set, { kind: "error", text: formatError(err) });
+        notifyFailure("读取提交文件", err);
         const current = get().commitDetail;
         if (current && current.commit.hash === commit.hash) {
           set({ commitDetail: { ...current, loading: false } });
@@ -437,7 +419,7 @@ export const useGit = create<GitState>((set, get) => {
         set({ branches, branchesRepo: repo });
       } catch (err) {
         set({ branches: [], branchesRepo: repo });
-        setNotice(set, { kind: "error", text: formatError(err) });
+        notifyFailure("读取分支", err);
       }
     },
 
@@ -447,7 +429,7 @@ export const useGit = create<GitState>((set, get) => {
         set({ worktrees, worktreesRepo: repo });
       } catch (err) {
         set({ worktrees: [], worktreesRepo: repo });
-        setNotice(set, { kind: "error", text: formatError(err) });
+        notifyFailure("读取工作树", err);
       }
     },
 
@@ -460,10 +442,10 @@ export const useGit = create<GitState>((set, get) => {
           get().loadWorktrees(repo),
           refreshRepo(repo),
         ]);
-        setNotice(set, { kind: "info", text: `已创建工作树 ${name}` });
+        notify.success(`已创建工作树 ${name}`);
         return path;
       } catch (err) {
-        setNotice(set, { kind: "error", text: formatError(err) });
+        notifyFailure("新建工作树", err);
         return null;
       } finally {
         set({ busy: null });
@@ -488,17 +470,14 @@ export const useGit = create<GitState>((set, get) => {
             get().refreshLog(repo),
           ]);
         }
-        setNotice(set, { kind: "info", text: msg });
+        notify.success(msg);
         return { ok: true, message: msg };
       } catch (err) {
         const appErr = err as Partial<AppError> | null;
         const code = appErr && typeof appErr.code === "string" ? appErr.code : "";
         const text = formatError(err);
-        if (code === "git.worktree_dirty") {
-          // The dialog turns this into the explicit force-removal prompt.
-          set({ notice: null });
-        } else {
-          setNotice(set, { kind: "error", text });
+        if (code !== "git.worktree_dirty") {
+          notifyFailure("移除工作树", err);
         }
         return { ok: false, code, text };
       } finally {
@@ -512,10 +491,10 @@ export const useGit = create<GitState>((set, get) => {
         const worktrees = await gitWorktreePrune(repo);
         set({ worktrees, worktreesRepo: repo });
         await Promise.all([get().loadBranches(repo), refreshRepo(repo)]);
-        setNotice(set, { kind: "info", text: "已清理失效工作树记录" });
+        notify.success("已清理失效工作树记录");
         return true;
       } catch (err) {
-        setNotice(set, { kind: "error", text: formatError(err) });
+        notifyFailure("清理失效工作树", err);
         return false;
       } finally {
         set({ busy: null });
@@ -671,30 +650,29 @@ export const useGit = create<GitState>((set, get) => {
         ]);
         set((s) => ({ diffVersion: s.diffVersion + 1 }));
         if (result.status === "success") {
-          setNotice(set, { kind: "info", text: result.message });
-          pushToast(set, { kind: "info", text: result.message });
+          notify.success(result.message);
         } else if (result.status === "conflict") {
-          const text =
-            result.conflicted.length > 0
-              ? `${result.message}：${result.conflicted.join("、")}`
-              : result.message;
-          setNotice(set, { kind: "error", text });
-          pushToast(set, { kind: "error", text: result.message });
+          notify.error(result.message, {
+            description:
+              result.conflicted.length > 0
+                ? `冲突文件：${result.conflicted.join("、")}`
+                : undefined,
+            detail: result.detail || undefined,
+            key: `git-merge-conflict-${repo}`,
+          });
         } else {
-          const text = result.detail ? `${result.message}（${result.detail}）` : result.message;
-          setNotice(set, { kind: "error", text });
-          pushToast(set, { kind: "error", text });
+          notify.error(result.message, {
+            detail: result.detail || undefined,
+            key: `git-merge-failed-${repo}`,
+          });
         }
         return { ok: true, result };
       } catch (err) {
         const appErr = err as Partial<AppError> | null;
         const code = appErr && typeof appErr.code === "string" ? appErr.code : "";
         const text = formatError(err);
-        if (code === "git.merge_dirty") {
-          set({ notice: null });
-        } else {
-          setNotice(set, { kind: "error", text });
-          pushToast(set, { kind: "error", text });
+        if (code !== "git.merge_dirty") {
+          notifyFailure("合并分支", err);
         }
         await Promise.all([
           refreshRepo(repo),
@@ -708,15 +686,6 @@ export const useGit = create<GitState>((set, get) => {
       }
     },
 
-    showToast(toast) {
-      pushToast(set, toast);
-    },
-
-    clearToast() {
-      if (toastTimer) window.clearTimeout(toastTimer);
-      set({ toast: null });
-    },
-
     async abortOperation(repo) {
       return op("放弃操作", async () => {
         const msg = await gitAbortOperation(repo);
@@ -724,10 +693,6 @@ export const useGit = create<GitState>((set, get) => {
         set((s) => ({ diffVersion: s.diffVersion + 1 }));
         return msg;
       });
-    },
-
-    clearNotice() {
-      set({ notice: null });
     },
   };
 });

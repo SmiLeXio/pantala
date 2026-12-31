@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import type { ListOptions } from "../lib/settings";
+import { notify } from "../lib/notify";
 import { perfDuration } from "../lib/perf";
 import {
   cancelSearch,
@@ -141,13 +142,15 @@ export const useSearch = create<SearchState>((set, get) => ({
       );
     } catch (err) {
       if (get().activeId === id) {
+        const description = formatError(err);
         set({
           searching: false,
           cancelling: false,
           done: true,
-          error: formatError(err),
+          error: null,
           activeId: null,
         });
+        notify.error("搜索失败", { description, key: "search-content" });
       }
     }
   },
@@ -169,6 +172,9 @@ export const useSearch = create<SearchState>((set, get) => ({
     if (payload.done) {
       perfDuration("search-total", performance.now() - searchStartedAt);
     }
+    if (payload.error) {
+      notify.error("搜索失败", { description: payload.error, key: "search-content" });
+    }
     set({
       files: mergeFiles(state.files, payload.files),
       totalMatches: payload.matches,
@@ -177,7 +183,7 @@ export const useSearch = create<SearchState>((set, get) => ({
       done: payload.done,
       cancelled: payload.cancelled,
       limited: payload.limited || state.limited,
-      error: payload.error ?? state.error,
+      error: state.error,
       activeId: payload.done ? null : state.activeId,
     });
   },

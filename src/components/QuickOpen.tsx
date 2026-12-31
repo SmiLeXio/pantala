@@ -4,6 +4,7 @@ import { Search01Icon } from "@hugeicons/core-free-icons";
 
 import { UiIcon } from "./icons";
 
+import { notify } from "../lib/notify";
 import { cancelSearch, formatError, searchFiles, type QuickOpenItem } from "../lib/tauri";
 import { useWorkspace } from "../stores/workspace";
 
@@ -29,7 +30,6 @@ export function QuickOpen() {
   const roots = useWorkspace((s) => s.roots);
   const settings = useWorkspace((s) => s.settings);
   const openFile = useWorkspace((s) => s.openFile);
-  const setStatus = useWorkspace((s) => s.setStatus);
 
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<QuickOpenItem[]>([]);
@@ -154,10 +154,13 @@ export function QuickOpen() {
           setSearching(false);
           setDone(true);
         }
-        setStatus({ kind: "error", text: formatError(err) });
+        notify.error("快速打开搜索失败", {
+          description: formatError(err),
+          key: "quick-open-search",
+        });
       });
     },
-    [roots, settings, setStatus],
+    [roots, settings],
   );
 
   const onQueryChange = (value: string) => {

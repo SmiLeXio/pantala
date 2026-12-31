@@ -64,7 +64,6 @@ interface PendingWorktreeRemove {
   openRootCount: number;
   openTabCount: number;
   dirtyTabCount: number;
-  error: string | null;
 }
 
 interface BranchMenuState {
@@ -120,10 +119,8 @@ export function BranchPanel() {
   const worktrees = useGit((s) => s.worktrees);
   const worktreesRepo = useGit((s) => s.worktreesRepo);
   const busy = useGit((s) => s.busy);
-  const notice = useGit((s) => s.notice);
   const loadBranches = useGit((s) => s.loadBranches);
   const loadWorktrees = useGit((s) => s.loadWorktrees);
-  const clearNotice = useGit((s) => s.clearNotice);
   const setBranchPanelOpen = useGit((s) => s.setBranchPanelOpen);
   const checkout = useGit((s) => s.checkout);
   const createBranch = useGit((s) => s.createBranch);
@@ -163,14 +160,13 @@ export function BranchPanel() {
     setPendingMerge(null);
     setMergeBlocked(null);
     setLocalError(null);
-    clearNotice();
     if (repo) {
       void loadBranches(repo);
       void loadWorktrees(repo);
     }
     const el = inputRef.current;
     if (el) el.focus();
-  }, [open, repo, loadBranches, loadWorktrees, clearNotice]);
+  }, [open, repo, loadBranches, loadWorktrees]);
 
   useEffect(() => {
     if (!open) return;
@@ -382,7 +378,6 @@ export function BranchPanel() {
       openRootCount: openRoots.length,
       openTabCount: tabs.length,
       dirtyTabCount,
-      error: null,
     });
   };
 
@@ -420,7 +415,6 @@ export function BranchPanel() {
         ...target,
         requiresForce: true,
         warning: `该目录在 Pantala 中还有 ${target.dirtyTabCount} 个未保存的标签页，强制移除工作树会丢失这些未保存的编辑。`,
-        error: null,
       });
       return;
     }
@@ -433,11 +427,10 @@ export function BranchPanel() {
           requiresForce: true,
           warning:
             result.text || "强制移除会永久丢失该工作树中未提交的改动。",
-          error: null,
         });
         return;
       }
-      setPendingRemove({ ...target, error: result.text });
+      // The Git store already surfaced the failure as a toast.
       return;
     }
     const closed = await closeWorkspaceForPath(target.path);
@@ -476,18 +469,14 @@ export function BranchPanel() {
       setPendingMerge(null);
       if (outcome.code === "git.merge_dirty") {
         setMergeBlocked({ source, target, count: dirtyCount || 1 });
-      } else {
-        setLocalError(outcome.text);
       }
       return;
     }
     const result = outcome.result;
     setPendingMerge(null);
     setLocalError(null);
-    const ws = useWorkspace.getState();
     if (result.status === "success") {
       setBranchPanelOpen(false);
-      ws.setStatus({ kind: "info", text: result.message });
       return;
     }
     if (result.status === "conflict") {
@@ -496,10 +485,8 @@ export function BranchPanel() {
       const git = useGit.getState();
       git.setSidebarMode("git");
       git.setGitView("changes");
-      useWorkspace.getState().setStatus({ kind: "error", text: result.message });
       return;
     }
-    setLocalError(result.detail ? `${result.message}（${result.detail}）` : result.message);
   };
 
   // -----------------------------------------------------------------------
@@ -801,8 +788,6 @@ export function BranchPanel() {
         ? `输入新工作树名称并按 Enter 创建（基于 ${createMode.base}）…`
         : "查找工作树或分支，或输入名称以创建…";
 
-  const errorText = localError || (notice && notice.kind === "error" ? notice.text : null);
-
   return (
     <div className="fixed inset-0 z-[70]" onMouseDown={() => setBranchPanelOpen(false)}>
       <div
@@ -850,10 +835,8 @@ export function BranchPanel() {
           </button>
         </div>
 
-        {errorText && (
-          <div className="shrink-0 border-b border-line bg-red-500/10 px-3 py-1.5 text-[11px] text-red-400">
-            {errorText}
-          </div>
+        {localError && (
+          <div className="shrink-0 px-3 pt-1.5 text-[11px] text-red-400">{localError}</div>
         )}
         {busy && (
           <div className="shrink-0 border-b border-line px-3 py-1.5 text-[11px] text-accent-2">
@@ -1292,9 +1275,6 @@ export function BranchPanel() {
             <p className="mt-2 text-xs leading-relaxed text-muted">
               切换到「{pendingCheckout.name}」前，请选择如何处理当前 {dirtyCount} 个文件上的未提交更改。
             </p>
-            {notice && notice.kind === "error" && (
-              <p className="mt-2 text-xs text-red-400">{notice.text}</p>
-            )}
             <div className="mt-4 flex flex-wrap justify-end gap-2 text-[12px]">
               <button
                 type="button"
@@ -1526,11 +1506,6 @@ export function BranchPanel() {
                       .join("、")}）`
                   : ""}
                 ，移除后将自动关闭。
-              </p>
-            )}
-            {pendingRemove.error && (
-              <p data-testid="remove-worktree-error" className="mt-2 text-xs text-red-400">
-                {pendingRemove.error}
               </p>
             )}
             <div className="mt-4 flex justify-end gap-2 text-[12px]">

@@ -11,6 +11,7 @@ import {
 } from "@hugeicons/core-free-icons";
 
 import { UiIcon } from "../icons";
+import { notify } from "../../lib/notify";
 import { activeRootOf } from "../../lib/project";
 import { formatError, openExternalUrl } from "../../lib/tauri";
 import { useResolvedDark } from "../../lib/theme";
@@ -89,9 +90,9 @@ function TerminalSession({
     if (!host) return;
     const openLink = (url: string) => {
       void openExternalUrl(url).catch((err) => {
-        useWorkspace.getState().setStatus({
-          kind: "error",
-          text: `无法打开链接：${formatError(err)}`,
+        notify.error("无法打开链接", {
+          description: formatError(err),
+          key: "terminal-link",
         });
       });
     };
@@ -446,7 +447,7 @@ export function TerminalDock() {
                   />
                 ) : tab.error ? (
                   <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-                    <p className="text-[12px] text-red-400">{tab.error}</p>
+                    <p className="text-[12px] text-muted">终端启动失败</p>
                     <button
                       type="button"
                       onClick={() => void restartTab(tab.id)}

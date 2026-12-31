@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { Toaster } from "sonner";
 
 import { ActivityRail } from "../components/ActivityRail";
 import { ConflictBanner } from "../components/ConflictBanner";
@@ -21,7 +22,6 @@ import { ReviewView } from "../components/git/ReviewView";
 import { PendingCloseDialog } from "../components/PendingCloseDialog";
 import { SearchPanel } from "../components/SearchPanel";
 import { StatusBar } from "../components/StatusBar";
-import { GitToast } from "../components/GitToast";
 import { TitleBar, WindowResizeHandles } from "../components/TitleBar";
 import type { PaneId } from "../lib/editorStates";
 import {
@@ -272,15 +272,6 @@ export default function App() {
   useEffect(() => {
     applyDocumentTheme(dark);
   }, [dark]);
-
-  // Surface git notices in the bottom status bar as well.
-  useEffect(() => {
-    return useGit.subscribe((state, prev) => {
-      if (state.notice && state.notice !== prev.notice) {
-        useWorkspace.getState().setStatus(state.notice);
-      }
-    });
-  }, []);
 
   // Subscribe to filesystem watcher events from Rust.
   useEffect(() => {
@@ -548,7 +539,21 @@ export default function App() {
         </div>
       </div>
       <StatusBar />
-      <GitToast />
+      <Toaster
+        position="bottom-right"
+        theme={dark ? "dark" : "light"}
+        richColors
+        closeButton
+        duration={4000}
+        visibleToasts={4}
+        expand={false}
+        offset={{ bottom: 36, right: 16 }}
+        mobileOffset={{ bottom: 36, right: 12, left: 12 }}
+        hotkey={[]}
+        containerAriaLabel="通知"
+        className="pantala-toaster"
+        toastOptions={{ className: "pantala-toast" }}
+      />
       <Suspense fallback={null}>
         {quickOpenOpen && <QuickOpen />}
         {commandPaletteOpen && <CommandPalette />}

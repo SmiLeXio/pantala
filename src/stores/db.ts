@@ -34,6 +34,7 @@ import {
   type QueryResult,
 } from "../lib/db";
 import { cellRawText, classifySql, type SqlStatement } from "../lib/dbSql";
+import { notify } from "../lib/notify";
 import { formatError } from "../lib/tauri";
 import { useWorkspace } from "./workspace";
 
@@ -287,11 +288,13 @@ export const useDbStore = create<DbStore>((set, get) => ({
       const connections = await dbConnectionsLoad();
       set({ connections, connectionsLoaded: true, connectionsLoading: false });
     } catch (err) {
+      const description = formatError(err);
       set({
         connectionsLoading: false,
         connectionsLoaded: true,
-        connectionsError: formatError(err),
+        connectionsError: description,
       });
+      notify.error("读取数据库连接失败", { description, key: "db-connections-load" });
     }
   },
 
@@ -421,16 +424,21 @@ export const useDbStore = create<DbStore>((set, get) => ({
         };
       });
     } catch (err) {
+      const description = formatError(err);
       set((s) => ({
         databases: {
           ...s.databases,
           [connectionId]: {
             status: "error",
             data: existing?.data ?? [],
-            error: formatError(err),
+            error: description,
           },
         },
       }));
+      notify.error("读取数据库失败", {
+        description,
+        key: `db-databases-${connectionId}`,
+      });
     }
   },
 
@@ -454,16 +462,21 @@ export const useDbStore = create<DbStore>((set, get) => ({
         },
       }));
     } catch (err) {
+      const description = formatError(err);
       set((s) => ({
         tables: {
           ...s.tables,
           [key]: {
             status: "error",
             data: existing?.data ?? [],
-            error: formatError(err),
+            error: description,
           },
         },
       }));
+      notify.error("读取数据表失败", {
+        description,
+        key: `db-tables-${key}`,
+      });
     }
   },
 
@@ -487,12 +500,14 @@ export const useDbStore = create<DbStore>((set, get) => ({
         },
       }));
     } catch (err) {
+      const description = formatError(err);
       set((s) => ({
         columns: {
           ...s.columns,
-          [key]: { status: "error", data: existing?.data ?? [], error: formatError(err) },
+          [key]: { status: "error", data: existing?.data ?? [], error: description },
         },
       }));
+      notify.error("读取列信息失败", { description, key: `db-columns-${key}` });
     }
   },
 
@@ -516,16 +531,18 @@ export const useDbStore = create<DbStore>((set, get) => ({
         },
       }));
     } catch (err) {
+      const description = formatError(err);
       set((s) => ({
         indexes: {
           ...s.indexes,
           [key]: {
             status: "error",
             data: existing?.data ?? [],
-            error: formatError(err),
+            error: description,
           },
         },
       }));
+      notify.error("读取索引信息失败", { description, key: `db-indexes-${key}` });
     }
   },
 
@@ -805,6 +822,10 @@ export const useDbStore = create<DbStore>((set, get) => ({
             elapsedMs: 0,
           };
           pushResult(entry);
+          notify.error("查询失败", {
+            description: entry.error ?? undefined,
+            key: "db-sql",
+          });
           get().addHistory({
             id: nextTabId("hist"),
             connectionId: tab.connectionId,
@@ -868,6 +889,13 @@ export const useDbStore = create<DbStore>((set, get) => ({
             elapsedMs: 0,
           };
           pushResult(entry);
+          if (!cancelled) {
+            notify.error("查询失败", {
+              description: message,
+              detail: typeof appErr?.detail === "string" && appErr.detail ? appErr.detail : undefined,
+              key: "db-sql",
+            });
+          }
           get().addHistory({
             id: nextTabId("hist"),
             connectionId: tab.connectionId,
@@ -889,15 +917,23 @@ export const useDbStore = create<DbStore>((set, get) => ({
         }
       }
     } catch (err) {
+      const description = formatError(err);
       pushResult({
         id: nextTabId("res"),
         sql: statements[0]?.sql ?? "",
         line: statements[0]?.line ?? 1,
         ok: false,
         result: null,
-        error: formatError(err),
+        error: description,
         code: (err as { code?: string })?.code ?? "DB.ERROR",
         elapsedMs: 0,
+      });
+      notify.error("查询失败", {
+        description,
+        detail: typeof (err as { detail?: unknown })?.detail === "string"
+          ? (err as { detail: string }).detail
+          : undefined,
+        key: "db-sql",
       });
     } finally {
       set((s) => ({
@@ -950,13 +986,19 @@ export const useDbStore = create<DbStore>((set, get) => ({
         ),
       }));
     } catch (err) {
+      const description = formatError(err);
       set((s) => ({
         tabs: s.tabs.map((t) =>
           t.id === tabId && t.kind === "data"
-            ? { ...t, loading: false, error: formatError(err) }
+            ? { ...t, loading: false, error: description }
             : t,
         ),
       }));
+      notify.error("读取表数据失败", {
+        description,
+        detail: `${tab.schema}.${tab.table}`,
+        key: `db-data-${tab.schema}.${tab.table}`,
+      });
     }
   },
 

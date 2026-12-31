@@ -22,6 +22,7 @@ import {
 } from "../../stores/db";
 import { useWorkspace } from "../../stores/workspace";
 import { cellRawText } from "../../lib/dbSql";
+import { notify } from "../../lib/notify";
 import { copyText, formatError } from "../../lib/tauri";
 import { DbReadOnlyIcon } from "./DbKindBadge";
 import { ResultGrid, type CellPos, type CellRequest } from "./ResultGrid";
@@ -77,8 +78,6 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
   const [filterCol, setFilterCol] = useState<string>(tab.filterColumn ?? "");
   const [filterText, setFilterText] = useState(tab.filterValue);
   const [jumpPage, setJumpPage] = useState(String(tab.page + 1));
-  const [notice, setNotice] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [menu, setMenu] = useState<GridMenu | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [editRequest, setEditRequest] = useState<CellRequest | null>(null);
@@ -118,7 +117,6 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
     setJumpPage(String(tab.page + 1));
     setEditRequest(null);
     setExpandRequest(null);
-    setActionError(null);
   }, [tab.page, tab.orderBy, tab.orderDir, tab.filterColumn, tab.filterValue, tab.data]);
 
   useEffect(() => {
@@ -126,12 +124,6 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
     // Only resync when the tab identity or active filter changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.id, tab.filterColumn, columns.length]);
-
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 3000);
-    return () => clearTimeout(timer);
-  }, [notice]);
 
   useEffect(() => {
     if (tab.data) return;
@@ -163,35 +155,40 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
     const value = pending ? pending.value : rows[row]?.[col];
     if (value === undefined) return;
     void copyText(cellRawText(value))
-      .then(() => setNotice("已复制单元格内容"))
-      .catch((err) => setNotice(formatError(err)));
+      .then(() => notify.success("已复制单元格内容"))
+      .catch((err) =>
+        notify.error("复制失败", {
+          description: formatError(err),
+          key: "db-copy-cell",
+        }),
+      );
   };
 
   const handleSave = async () => {
     if (tab.saving || !hasPending) return;
-    setActionError(null);
-    setNotice(null);
     try {
       const res = await saveTableChanges(tab.id, allowWrite);
-      setNotice(
-        `已保存：更新 ${res.updatedCells} 个单元格（${res.updatedRows} 行），删除 ${res.deletedRows} 行 · ${res.elapsedMs} ms`,
+      notify.success(
+        `已保存：更新 ${res.updatedCells} 个单元格（${res.updatedRows} 行），删除 ${res.deletedRows} 行`,
+        { description: `${res.elapsedMs} ms`, key: `db-save-${tab.schema}.${tab.table}` },
       );
     } catch (err) {
-      setActionError(formatError(err));
+      notify.error("保存更改失败", {
+        description: formatError(err),
+        detail: `${tab.schema}.${tab.table}`,
+        key: `db-save-${tab.schema}.${tab.table}`,
+      });
     }
   };
 
   const handleCancelChanges = () => {
     if (tab.saving) return;
-    setActionError(null);
-    setNotice(null);
     clearTableEdits(tab.id);
   };
 
   const handleToggleDeleteRow = () => {
     if (!selected || !canEdit || tab.saving) return;
-    setActionError(null);
-    if (tab.deletedRows.includes(selected.row)) restoreTableRow(tab.id, selected.row);
+    if (deletedRows.includes(selected.row)) restoreTableRow(tab.id, selected.row);
     else deleteTableRow(tab.id, selected.row);
   };
 
@@ -443,38 +440,6 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
         </div>
       </div>
 
-      {tab.error && (
-        <div
-          data-testid="db-data-error"
-          className="shrink-0 border-b border-red-500/30 bg-red-500/10 px-3 py-1.5 text-[11px] break-all text-red-400"
-        >
-          {tab.error}
-          <button
-            type="button"
-            onClick={() => void loadTableData(tab.id)}
-            className="ml-2 underline hover:text-red-300"
-          >
-            重试
-          </button>
-        </div>
-      )}
-      {actionError && (
-        <div
-          data-testid="db-save-error"
-          className="shrink-0 border-b border-red-500/30 bg-red-500/10 px-3 py-1.5 text-[11px] break-all text-red-400"
-        >
-          {actionError}
-        </div>
-      )}
-      {notice && (
-        <div
-          data-testid="db-data-notice"
-          className="shrink-0 border-b border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] break-all text-emerald-400"
-        >
-          {notice}
-        </div>
-      )}
-
       <div className="relative flex min-h-0 flex-1 flex-col" onContextMenu={openGridMenu}>
         {(tab.loading || tab.saving) && (
           <div className="absolute top-0 right-0 left-0 z-20 h-0.5 overflow-hidden bg-accent/20">
@@ -484,6 +449,21 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
         {!tab.data && tab.loading && (
           <div className="flex flex-1 items-center justify-center text-[12px] text-muted">
             正在读取表数据…
+          </div>
+        )}
+        {!tab.data && !tab.loading && tab.error && (
+          <div
+            data-testid="db-data-error"
+            className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-[12px] text-muted"
+          >
+            <span>无法读取表数据</span>
+            <button
+              type="button"
+              onClick={() => void loadTableData(tab.id)}
+              className="rounded border border-line px-2.5 py-1 text-[11px] text-ink hover:bg-panel-2"
+            >
+              重试
+            </button>
           </div>
         )}
         {!tab.data && !tab.loading && !tab.error && (
@@ -519,7 +499,6 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
             onDeleteRow={
               canEdit && !tab.saving
                 ? (row) => {
-                    setActionError(null);
                     deleteTableRow(tab.id, row);
                   }
                 : undefined
@@ -602,7 +581,6 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
                       data-testid="db-ctx-set-null"
                       disabled={original === null && !hasCellEdit}
                       onClick={() => {
-                        setActionError(null);
                         setTableCell(tab.id, row, col, null, original);
                         setMenu(null);
                       }}
@@ -634,7 +612,6 @@ export function TableDataView({ tab }: { tab: DataDbTab }) {
                   role="menuitem"
                   data-testid={rowDeleted ? "db-ctx-restore-row" : "db-ctx-delete-row"}
                   onClick={() => {
-                    setActionError(null);
                     if (rowDeleted) restoreTableRow(tab.id, row);
                     else deleteTableRow(tab.id, row);
                     setMenu(null);

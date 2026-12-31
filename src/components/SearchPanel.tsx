@@ -145,6 +145,11 @@ export function SearchPanel() {
             </button>
           )}
         </div>
+        {error && (
+          <p className="mt-1 px-0.5 text-[11px] text-red-400" role="alert">
+            {error}
+          </p>
+        )}
         <div className="mt-1.5 flex items-center gap-1">
           <button
             type="button"
@@ -207,18 +212,12 @@ export function SearchPanel() {
               ? "正在取消…"
               : `正在搜索… ${totalMatches} 处匹配`
             : error
-              ? "搜索失败"
+              ? "搜索条件无效"
               : done
                 ? `${files.length} 个文件 · ${totalMatches} 处匹配${cancelled ? "（已取消）" : ""}${limited ? "，结果过多已截断" : ""}`
                 : "搜索所有工作区文件"}
         </p>
       </div>
-
-      {error && (
-        <div className="shrink-0 border-b border-line bg-red-500/10 px-3 py-1.5 text-[11px] break-words text-red-400">
-          {error}
-        </div>
-      )}
 
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto pb-2">
         {roots.length === 0 ? (

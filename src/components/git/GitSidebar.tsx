@@ -400,7 +400,6 @@ export function GitSidebar() {
   const activeRepo = useGit((s) => s.activeRepo);
   const gitView = useGit((s) => s.gitView);
   const busy = useGit((s) => s.busy);
-  const notice = useGit((s) => s.notice);
   const logs = useGit((s) => s.logs);
   const commitDetail = useGit((s) => s.commitDetail);
   const discover = useGit((s) => s.discover);
@@ -423,7 +422,6 @@ export function GitSidebar() {
   const pushRepo = useGit((s) => s.push);
   const abortOperation = useGit((s) => s.abortOperation);
   const refreshLog = useGit((s) => s.refreshLog);
-  const clearNotice = useGit((s) => s.clearNotice);
 
   const roots = useWorkspace((s) => s.roots);
   const activeRootPath = useWorkspace((s) => s.activeRootPath);
@@ -486,8 +484,7 @@ export function GitSidebar() {
     setMenu(null);
     setCopyMenu(null);
     closeCommitDetail();
-    clearNotice();
-  }, [repo, closeCommitDetail, clearNotice]);
+  }, [repo, closeCommitDetail]);
 
   useEffect(() => {
     setMenu(null);
@@ -878,17 +875,6 @@ export function GitSidebar() {
           </button>
         </div>
       </div>
-
-      {notice && (
-        <div
-          className={`shrink-0 border-b border-line px-3 py-1.5 text-[11px] break-words ${
-            notice.kind === "error" ? "bg-red-500/10 text-red-400" : "bg-accent/10 text-accent-2"
-          }`}
-          title={notice.text}
-        >
-          {notice.text}
-        </div>
-      )}
 
       {!repo || !status ? (
         <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
@@ -1315,8 +1301,8 @@ export function GitSidebar() {
               />
             </div>
 
-            {(localError || (notice && notice.kind === "error")) && (
-              <p className="px-2 pt-1 text-[11px] text-red-400">{localError ?? notice?.text}</p>
+            {localError && (
+              <p className="px-2 pt-1 text-[11px] text-red-400">{localError}</p>
             )}
 
             <div className="flex items-center justify-between gap-2 px-2 py-2">

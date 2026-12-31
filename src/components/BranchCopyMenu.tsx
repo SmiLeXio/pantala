@@ -2,8 +2,8 @@ import { useEffect } from "react";
 import { FolderGit2Icon, GitBranchIcon } from "@hugeicons/core-free-icons";
 
 import { UiIcon, type IconSvgElement } from "./icons";
+import { notify } from "../lib/notify";
 import { copyText, formatError } from "../lib/tauri";
-import { useWorkspace } from "../stores/workspace";
 
 export interface BranchCopyAnchor {
   x: number;
@@ -89,10 +89,8 @@ export function BranchCopyMenu({
     if (!value) return;
     onClose();
     void copyText(value)
-      .then(() => useWorkspace.getState().setStatus({ kind: "info", text: okText }))
-      .catch((err) =>
-        useWorkspace.getState().setStatus({ kind: "error", text: formatError(err) }),
-      );
+      .then(() => notify.success(okText))
+      .catch((err) => notify.error("复制失败", { description: formatError(err), key: "copy-branch" }));
   };
 
   const left = Math.max(8, Math.min(anchor.x, window.innerWidth - MENU_WIDTH - 8));

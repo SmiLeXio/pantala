@@ -10,6 +10,7 @@ import {
 } from "@codemirror/view";
 
 import { normProjectPath, rootForPath } from "./project";
+import { notify } from "./notify";
 import { listDir } from "./tauri";
 import { useTerminals } from "../stores/terminal";
 import { useWorkspace } from "../stores/workspace";
@@ -68,7 +69,10 @@ export async function runPackageScript(
   const ws = useWorkspace.getState();
   const root = rootForPath(ws.roots, path);
   if (!root) {
-    ws.setStatus({ kind: "error", text: "没有找到 package.json 所在的项目目录" });
+    notify.error("无法运行脚本", {
+      description: "没有找到 package.json 所在的项目目录",
+      key: "script-run",
+    });
     return;
   }
   // npm reads package.json from disk, so save unsaved edits before executing.
@@ -82,9 +86,9 @@ export async function runPackageScript(
     await useTerminals.getState().runAt(root.path, command);
     useWorkspace.getState().setStatus({ kind: "info", text: `正在终端运行：${command}` });
   } catch (err) {
-    useWorkspace.getState().setStatus({
-      kind: "error",
-      text: `无法运行脚本：${err instanceof Error ? err.message : String(err)}`,
+    notify.error("无法运行脚本", {
+      description: err instanceof Error ? err.message : String(err),
+      key: "script-run",
     });
   }
 }

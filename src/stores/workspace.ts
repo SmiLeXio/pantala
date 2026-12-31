@@ -14,6 +14,7 @@ import {
 import { loadSession, saveSession } from "../lib/session";
 import { useTerminals } from "./terminal";
 import { isPerfRequested, perfMark, perfStat } from "../lib/perf";
+import { notify } from "../lib/notify";
 import {
   DEFAULT_SETTINGS,
   loadLegacySettings,
@@ -188,7 +189,11 @@ interface WorkspaceState {
   /** Switch to the explorer sidebar and scroll/reveal a file in the tree. */
   revealInExplorerView: (path: string) => Promise<void>;
   saveActive: () => Promise<void>;
-  saveTab: (id: string, silent?: boolean) => Promise<void>;
+  saveTab: (
+    id: string,
+    silent?: boolean,
+    deferErrorToast?: boolean,
+  ) => Promise<{ ok: boolean; error?: string }>;
   setCursorPos: (line: number, col: number) => void;
   setStatus: (status: StatusMessage | null) => void;
   updateSettings: (patch: Partial<EditorSettings>) => Promise<void>;
@@ -514,9 +519,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           }
         } catch (err) {
           set({ settings: DEFAULT_SETTINGS });
-          get().setStatus({
-            kind: "error",
-            text: `设置文件 JSON 无效，已使用默认设置：${(err as Error).message}`,
+          notify.error("设置文件 JSON 无效", {
+            description: "已使用默认设置",
+            detail: (err as Error).message,
+            key: "settings-load",
           });
         }
       } catch {
@@ -531,7 +537,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       try {
         await writeFileAtomic(path, serializeSettings(get().settings), "utf-8", "\n");
       } catch (err) {
-        get().setStatus({ kind: "error", text: `写入设置文件失败：${formatError(err)}` });
+        notify.error("写入设置文件失败", {
+          description: formatError(err),
+          key: "settings-write",
+        });
       }
     },
 
@@ -540,9 +549,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       try {
         parsed = JSON.parse(text);
       } catch (err) {
-        get().setStatus({
-          kind: "error",
-          text: `设置文件 JSON 无效，未应用：${(err as Error).message}`,
+        notify.error("设置文件 JSON 无效，未应用", {
+          description: (err as Error).message,
+          key: "settings-apply",
         });
         return false;
       }
@@ -607,12 +616,22 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         return;
       }
       let saved = 0;
+      const failed: { name: string; path: string; error: string }[] = [];
       for (const tab of dirty) {
-        await get().saveTab(tab.id, true);
-        const after = get().tabs.find((t) => t.id === tab.id);
-        if (after && !after.dirty) saved += 1;
+        const result = await get().saveTab(tab.id, true, true);
+        if (result.ok) saved += 1;
+        else failed.push({ name: tab.name, path: tab.path, error: result.error ?? "未知错误" });
       }
       const remaining = get().tabs.filter((t) => t.dirty && !t.missing).length;
+      if (failed.length > 0) {
+        notify.error(`${failed.length} 个文件保存失败`, {
+          description: failed.map((item) => item.name).join("、"),
+          detail: failed
+            .map((item) => `${item.path}\n  ${item.error}`)
+            .join("\n"),
+          key: "save-all-failed",
+        });
+      }
       if (saved > 0 && remaining === 0) {
         get().setStatus({ kind: "info", text: `已保存 ${saved} 个文件` });
       }
@@ -624,7 +643,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       const activeRoot = activeRootOf(state.roots, state.activeRootPath);
       const target = activeRoot?.path ?? tab?.path ?? state.roots[0]?.path;
       if (!target) {
-        state.setStatus({ kind: "error", text: "没有可打开终端的工作区目录" });
+        notify.error("无法打开终端", {
+          description: "没有可打开终端的工作区目录",
+          key: "terminal-cwd",
+        });
         return;
       }
       // Embedded terminal: show the dock for this project (or hide it when its tab is active).
@@ -699,11 +721,16 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           void watchDir(dir).catch(() => {});
         }
       } catch (err) {
+        const description = formatError(err);
         set((s) => ({
           loadingDirs: { ...s.loadingDirs, [dir]: false },
           expanded: shallowCopyDelete(s.expanded, dir),
-          status: { kind: "error", text: formatError(err) },
         }));
+        notify.error("加载文件夹失败", {
+          description,
+          detail: dir,
+          key: `load-dir-${dir}`,
+        });
         void unwatchDir(dir).catch(() => {});
       }
     },
@@ -723,17 +750,18 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         }
       } catch (err) {
         // The directory may have been deleted or moved.
-        set((s) => {
-          const children = shallowCopyDelete(s.children, dir);
-          const expanded = shallowCopyDelete(s.expanded, dir);
-          const loadingDirs = shallowCopyDelete(s.loadingDirs, dir);
-          return {
-            children,
-            expanded,
-            loadingDirs,
-            ...(silent ? {} : { status: { kind: "error" as const, text: formatError(err) } }),
-          };
-        });
+        set((s) => ({
+          children: shallowCopyDelete(s.children, dir),
+          expanded: shallowCopyDelete(s.expanded, dir),
+          loadingDirs: shallowCopyDelete(s.loadingDirs, dir),
+        }));
+        if (!silent) {
+          notify.error("刷新文件夹失败", {
+            description: formatError(err),
+            detail: dir,
+            key: `refresh-dir-${dir}`,
+          });
+        }
         void unwatchDir(dir).catch(() => {});
       }
     },
@@ -782,7 +810,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         const paths = await pickFolders();
         if (paths.length > 0) await get().addRoots(paths);
       } catch (err) {
-        get().setStatus({ kind: "error", text: formatError(err) });
+        notify.error("打开项目文件夹失败", {
+          description: formatError(err),
+          key: "pick-folders",
+        });
       }
     },
 
@@ -1076,7 +1107,11 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           perfStat("file-open", performance.now() - startedAt);
         }
       } catch (err) {
-        get().setStatus({ kind: "error", text: formatError(err) });
+        notify.error("打开文件失败", {
+          description: formatError(err),
+          detail: path,
+          key: `open-file-${path}`,
+        });
       }
     },
 
@@ -1295,7 +1330,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     async revealInExplorerView(path) {
       const root = rootForPath(get().roots, path);
       if (!root) {
-        get().setStatus({ kind: "error", text: "文件不在当前工作区中" });
+        notify.error("无法在资源管理器视图中显示", {
+          description: "文件不在当前工作区中",
+          key: "reveal-view",
+        });
         return;
       }
       if (normProjectPath(get().activeRootPath ?? "") !== normProjectPath(root.path)) {
@@ -1338,9 +1376,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       await get().saveTab(tab.id, false);
     },
 
-    saveTab: async (id, silent = false) => {
+    saveTab: async (id, silent = false, deferErrorToast = false) => {
       const tab = get().tabs.find((t) => t.id === id);
-      if (!tab || tab.missing) return;
+      if (!tab || tab.missing) return { ok: true };
       clearAutoSaveTimer(id);
       // Large buffers defer full-text store sync while typing, so pull the
       // latest text from the editor state rather than trusting tab.content.
@@ -1393,8 +1431,17 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         }
         get().persist();
         void useGit.getState().refreshForPath(tab.path);
+        return { ok: true };
       } catch (err) {
-        get().setStatus({ kind: "error", text: formatError(err) });
+        const description = formatError(err);
+        if (!deferErrorToast) {
+          notify.error(`保存 ${tab.name} 失败`, {
+            description,
+            detail: tab.path,
+            key: `save-tab-${tab.id}`,
+          });
+        }
+        return { ok: false, error: description };
       }
     },
 
@@ -1577,7 +1624,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         get().persist();
         scheduleGitRefresh(60);
       } catch (err) {
-        get().setStatus({ kind: "error", text: formatError(err) });
+        const description = formatError(err);
+        notify.error("新建文件失败", {
+          description,
+          detail: parent,
+          key: `create-file-${parent}`,
+        });
         throw err;
       }
     },
@@ -1594,7 +1646,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         get().persist();
         scheduleGitRefresh(60);
       } catch (err) {
-        get().setStatus({ kind: "error", text: formatError(err) });
+        const description = formatError(err);
+        notify.error("新建文件夹失败", {
+          description,
+          detail: parent,
+          key: `create-dir-${parent}`,
+        });
         throw err;
       }
     },
@@ -1651,7 +1708,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         get().persist();
         scheduleGitRefresh(60);
       } catch (err) {
-        get().setStatus({ kind: "error", text: formatError(err) });
+        const description = formatError(err);
+        notify.error("重命名失败", {
+          description,
+          detail: path,
+          key: `rename-${path}`,
+        });
         throw err;
       }
     },
@@ -1684,7 +1746,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         get().persist();
         scheduleGitRefresh(60);
       } catch (err) {
-        get().setStatus({ kind: "error", text: formatError(err) });
+        const description = formatError(err);
+        notify.error("删除失败", {
+          description,
+          detail: path,
+          key: `delete-${path}`,
+        });
         throw err;
       }
     },

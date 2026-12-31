@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 
 import type { EditorSettings } from "../lib/settings";
+import { notify } from "../lib/notify";
 import {
   downloadUpdate,
   formatError,
@@ -27,8 +28,7 @@ type UpdateState =
   | "ready"
   | "downloaded"
   | "installing"
-  | "uptodate"
-  | "error";
+  | "uptodate";
 
 function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -38,7 +38,6 @@ function UpdateSection() {
   const [current, setCurrent] = useState("");
   const [state, setState] = useState<UpdateState>("idle");
   const [latest, setLatest] = useState<ReleaseInfo | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null);
   const [installerPath, setInstallerPath] = useState<string | null>(null);
 
@@ -73,8 +72,7 @@ function UpdateSection() {
 
   const openRelease = (url: string) => {
     void openExternalUrl(url).catch((err) => {
-      setError(formatError(err));
-      setState("error");
+      notify.error("打开链接失败", { description: formatError(err) });
     });
   };
 
@@ -84,7 +82,6 @@ function UpdateSection() {
     }
     setState("checking");
     setLatest(null);
-    setError(null);
     setProgress(null);
     setInstallerPath(null);
     try {
@@ -92,23 +89,28 @@ function UpdateSection() {
       setLatest(result.latest);
       setState(result.hasUpdate ? "available" : "uptodate");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      setState("error");
+      notify.error("检查更新失败", {
+        description: err instanceof Error ? err.message : String(err),
+      });
+      setState("idle");
     }
   };
 
   const startDownload = async () => {
     if (!latest || state === "downloading") return;
-    setError(null);
     setInstallerPath(null);
     const asset = findWindowsInstaller(latest);
     if (!asset) {
-      setError("该版本没有附带 Windows 安装包，请打开发布页手动下载");
+      notify.error("无法自动更新", {
+        description: "该版本没有附带 Windows 安装包，请打开发布页手动下载",
+      });
       return;
     }
     const digest = parseSha256(asset.digest);
     if (!digest) {
-      setError("发布资源缺少 SHA-256 校验信息，请打开发布页手动下载");
+      notify.error("无法自动更新", {
+        description: "发布资源缺少 SHA-256 校验信息，请打开发布页手动下载",
+      });
       return;
     }
     setState("downloading");
@@ -123,14 +125,13 @@ function UpdateSection() {
       setInstallerPath(path);
       setState("ready");
     } catch (err) {
-      setError(formatError(err));
+      notify.error("更新下载失败", { description: formatError(err) });
       setState("available");
     }
   };
 
   const installNow = async () => {
     if (!installerPath || state === "installing") return;
-    setError(null);
     setState("installing");
     try {
       // The installer may close the app via RestartManager; save dirty files first.
@@ -138,7 +139,7 @@ function UpdateSection() {
       await installUpdate(installerPath);
       // The app exits shortly after the installer starts; keep the installing card visible.
     } catch (err) {
-      setError(formatError(err));
+      notify.error("启动安装失败", { description: formatError(err) });
       setState("ready");
     }
   };
@@ -322,16 +323,6 @@ function UpdateSection() {
           className="mb-1 rounded border border-line bg-bg/50 px-3 py-2 text-[12px] text-muted"
         >
           已是最新版本（v{current}）。
-        </div>
-      )}
-
-      {error && (state === "error" || state === "available" || state === "ready") && (
-        <div
-          data-testid="update-error"
-          className="mb-1 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-[12px] break-all text-red-400"
-        >
-          {state === "error" ? "检查更新失败：" : "更新失败："}
-          {error}
         </div>
       )}
 

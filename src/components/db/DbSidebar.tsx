@@ -22,6 +22,7 @@ import {
 import { UiIcon } from "../icons";
 import { dbTableData, type DbConnection, type DbTableInfo } from "../../lib/db";
 import { toCsv, toJson } from "../../lib/dbSql";
+import { notify } from "../../lib/notify";
 import { formatError, writeFileAtomic } from "../../lib/tauri";
 import {
   dbTablesKey,
@@ -36,11 +37,6 @@ import { ConnectionForm } from "./ConnectionForm";
 import { DbKindBadge, DbReadOnlyIcon } from "./DbKindBadge";
 import { ImportDialog, type ImportSummary } from "./ImportDialog";
 import { connectionTarget, formatBytes, kindShort, sourceLabel } from "./dbUi";
-
-interface Notice {
-  kind: "info" | "error";
-  text: string;
-}
 
 function TableRow({
   connId,
@@ -63,6 +59,8 @@ function TableRow({
   const columns = useDbStore((s) => s.columns[tableMetaKey(connId, database, table.schema, table.name)]);
   const indexes = useDbStore((s) => s.indexes[tableMetaKey(connId, database, table.schema, table.name)]);
   const toggleTableExpand = useDbStore((s) => s.toggleTableExpand);
+  const loadColumns = useDbStore((s) => s.loadColumns);
+  const loadIndexes = useDbStore((s) => s.loadIndexes);
   const expandKey = tableExpandKey(connId, database, table.schema, table.name);
   const open = !!expandedMap[expandKey];
   const q = query.trim().toLowerCase();
@@ -202,8 +200,18 @@ function TableRow({
             <div className="py-0.5 pl-1 text-[10px] text-muted">正在加载列与索引…</div>
           )}
           {(columns?.status === "error" || indexes?.status === "error") && (
-            <div className="py-0.5 pl-1 text-[10px] break-all text-red-400">
-              {columns?.error || indexes?.error}
+            <div className="py-0.5 pl-1 text-[10px] text-muted">
+              读取列或索引失败，
+              <button
+                type="button"
+                onClick={() => {
+                  void loadColumns(connId, database, table.schema, table.name, true);
+                  void loadIndexes(connId, database, table.schema, table.name, true);
+                }}
+                className="underline hover:text-ink"
+              >
+                重试
+              </button>
             </div>
           )}
           {showColumns.map((col) => (
@@ -383,12 +391,12 @@ function DatabaseNode({
             <div className="py-0.5 pl-1 text-[11px] text-muted">正在读取表与视图…</div>
           )}
           {tablesState?.status === "error" && (
-            <div className="py-0.5 pl-1 text-[11px] break-all text-red-400">
-              {tablesState.error}
+            <div className="py-0.5 pl-1 text-[11px] text-muted">
+              加载失败，
               <button
                 type="button"
                 onClick={() => void loadTables(connId, database, true)}
-                className="ml-1 underline hover:text-red-300"
+                className="underline hover:text-ink"
               >
                 重试
               </button>
@@ -444,18 +452,11 @@ export default function DbSidebar() {
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<DbConnection | null>(null);
-  const [notice, setNotice] = useState<Notice | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!loaded) void loadConnections();
   }, [loaded, loadConnections]);
-
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 5000);
-    return () => clearTimeout(timer);
-  }, [notice]);
 
   const query = filter.trim().toLowerCase();
   const filtered = useMemo(() => {
@@ -489,7 +490,6 @@ export default function DbSidebar() {
 
   const handleTest = async (conn: DbConnection) => {
     setTestingId(conn.id);
-    setNotice(null);
     try {
       const result = await testConnection({
         id: conn.id,
@@ -507,28 +507,39 @@ export default function DbSidebar() {
         note: conn.note,
         source: conn.source,
       });
-      setNotice({
-        kind: result.ok ? "info" : "error",
-        text: result.ok
-          ? `${conn.name} 连接成功${result.serverVersion ? ` · ${result.serverVersion}` : ""} · ${result.elapsedMs} ms`
-          : `${conn.name} 连接失败：${result.message}`,
-      });
+      if (result.ok) {
+        notify.success(`${conn.name} 连接成功`, {
+          description: `${result.serverVersion ? `${result.serverVersion} · ` : ""}${result.elapsedMs} ms`,
+          key: `db-test-${conn.id}`,
+        });
+      } else {
+        notify.error(`${conn.name} 连接失败`, {
+          description: result.message,
+          detail: `${conn.kind} · ${conn.host ?? ""}${conn.port ? `:${conn.port}` : ""}${conn.database ? ` / ${conn.database}` : ""} · ${result.elapsedMs} ms`,
+          key: `db-test-${conn.id}`,
+        });
+      }
     } catch (err) {
-      setNotice({ kind: "error", text: formatError(err) });
+      notify.error(`${conn.name} 连接失败`, {
+        description: formatError(err),
+        key: `db-test-${conn.id}`,
+      });
     } finally {
       setTestingId(null);
     }
   };
 
   const handleRefresh = async () => {
-    setNotice(null);
     try {
       await loadConnections();
       for (const conn of connections) {
         if (expanded[`conn:${conn.id}`]) await refreshTree(conn.id);
       }
     } catch (err) {
-      setNotice({ kind: "error", text: formatError(err) });
+      notify.error("刷新数据库连接失败", {
+        description: formatError(err),
+        key: "db-refresh",
+      });
     }
   };
 
@@ -541,7 +552,11 @@ export default function DbSidebar() {
 
   const handleOpenData = (connId: string, database: string, table: DbTableInfo) => {
     void openDataTab(connId, database, table.schema, table.name).catch((err) =>
-      setNotice({ kind: "error", text: formatError(err) }),
+      notify.error("打开表数据失败", {
+        description: formatError(err),
+        detail: `${table.schema}.${table.name}`,
+        key: `db-open-data-${table.schema}.${table.name}`,
+      }),
     );
   };
 
@@ -551,7 +566,6 @@ export default function DbSidebar() {
     table: DbTableInfo,
     format: "csv" | "json",
   ) => {
-    setNotice(null);
     try {
       const state = useDbStore.getState();
       const existingTab = state.tabs.find(
@@ -593,12 +607,17 @@ export default function DbSidebar() {
         format === "csv" ? "utf-8-bom" : "utf-8",
         format === "csv" ? "\r\n" : "\n",
       );
-      setNotice({
-        kind: "info",
-        text: `已导出 ${data.rows.length} 行到 ${path}${data.hasMore ? "（表格较大，仅导出前 5000 行）" : ""}`,
+      const note = data.hasMore ? "（表格较大，仅导出前 5000 行）" : "";
+      notify.success(`已导出 ${data.rows.length} 行`, {
+        description: `${path}${note}`,
+        key: `db-export-${table.schema}.${table.name}`,
       });
     } catch (err) {
-      setNotice({ kind: "error", text: formatError(err) });
+      notify.error("导出失败", {
+        description: formatError(err),
+        detail: `${table.schema}.${table.name}`,
+        key: `db-export-${table.schema}.${table.name}`,
+      });
     }
   };
 
@@ -613,10 +632,15 @@ export default function DbSidebar() {
       parts.push(`${summary.needsPassword} 个需填写密码`);
     }
     if (failed > 0) parts.push(`${failed} 个导入失败`);
-    setNotice({
-      kind: summary.imported === 0 ? "error" : failed > 0 ? "error" : "info",
-      text: summary.imported === 0 ? "未能导入任何连接" : parts.join("，"),
-    });
+    if (summary.imported === 0) {
+      notify.error("未能导入任何连接", { description: parts.join("，") });
+    } else if (failed > 0) {
+      notify.warning("部分连接导入失败", { description: parts.join("，") });
+    } else {
+      notify.success(parts[0], {
+        description: summary.needsPassword > 0 ? `${summary.needsPassword} 个需填写密码` : undefined,
+      });
+    }
   };
 
   return (
@@ -685,23 +709,17 @@ export default function DbSidebar() {
         </div>
       </div>
 
-      {notice && (
-        <div
-          data-testid="db-sidebar-notice"
-          className={`mx-3 mb-2 rounded border px-2.5 py-1.5 text-[11px] break-all ${
-            notice.kind === "error"
-              ? "border-red-500/40 bg-red-500/10 text-red-400"
-              : "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
-          }`}
-        >
-          {notice.text}
-        </div>
-      )}
-
       <div className="db-tree min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {connectionsError && (
-          <div className="mx-1 rounded border border-red-500/40 bg-red-500/10 px-2.5 py-2 text-[11px] break-all text-red-400">
-            {connectionsError}
+          <div className="mx-1 mt-2 rounded-lg border border-dashed border-line px-3 py-5 text-center">
+            <p className="text-[12px] text-muted">读取数据库连接失败</p>
+            <button
+              type="button"
+              onClick={() => void loadConnections()}
+              className="mt-2 rounded border border-line px-3 py-1 text-[11px] text-muted hover:bg-panel-2 hover:text-ink"
+            >
+              重试
+            </button>
           </div>
         )}
         {!connectionsError && loaded && connections.length === 0 && (
@@ -840,7 +858,10 @@ export default function DbSidebar() {
                       data-testid="db-disconnect-connection"
                       onClick={() => {
                         void disconnectConnection(conn.id).then(() =>
-                          setNotice({ kind: "info", text: `已断开 ${conn.name}，连接池已释放` }),
+                          notify.success(`已断开 ${conn.name}`, {
+                            description: "连接池已释放",
+                            key: `db-disconnect-${conn.id}`,
+                          }),
                         );
                       }}
                       className="flex h-5 w-5 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
@@ -880,12 +901,12 @@ export default function DbSidebar() {
                     <div className="px-2 py-1 text-[11px] text-muted">正在读取数据库…</div>
                   )}
                   {dbState?.status === "error" && (
-                    <div className="px-2 py-1 text-[11px] break-all text-red-400">
-                      {dbState.error}
+                    <div className="px-2 py-1 text-[11px] text-muted">
+                      加载失败，
                       <button
                         type="button"
                         onClick={() => void loadDatabases(conn.id, true)}
-                        className="ml-1 underline hover:text-red-300"
+                        className="underline hover:text-ink"
                       >
                         重试
                       </button>
@@ -956,8 +977,13 @@ export default function DbSidebar() {
                   const target = pendingDelete;
                   setPendingDelete(null);
                   void deleteConnection(target.id)
-                    .then(() => setNotice({ kind: "info", text: `已删除连接 ${target.name}` }))
-                    .catch((err) => setNotice({ kind: "error", text: formatError(err) }));
+                    .then(() => notify.success(`已删除连接 ${target.name}`))
+                    .catch((err) =>
+                      notify.error("删除连接失败", {
+                        description: formatError(err),
+                        key: `db-delete-${target.id}`,
+                      }),
+                    );
                 }}
                 className="rounded bg-red-500 px-3 py-1 text-[12px] font-medium text-white hover:bg-red-400"
               >
