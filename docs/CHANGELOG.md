@@ -7,6 +7,12 @@
 - 命名记录：[docs/naming.md](docs/naming.md)
 - 发版流程：[docs/release.md](docs/release.md)
 
+## 体验优化（v0.1.4）
+
+- 数据库数据表编辑：表数据页支持双击 / `F2` / 右键编辑单元格（`Enter` 或失焦暂存、`Esc` 取消、`Shift+Enter` 换行），「设为 NULL」与撤销单格修改；「删除行 / 恢复行」先标记再统一保存；新增「保存 / 取消」工具栏按钮与未保存计数、标签脏标记；保存时按主键在单个事务中执行全部 UPDATE / DELETE，影响行数异常时回滚，且后端校验连接只读 / 全局写开关 / 表主键与列名，MySQL / PostgreSQL / SQLite 分别使用安全字面量转义；有未保存更改时禁用翻页 / 排序 / 过滤 / 刷新；只读连接、关闭全局写操作或表无主键时锁定编辑并提示原因
+- `package.json` 脚本执行：`scripts` 每个脚本上方渲染「▷ 执行」CodeLens，点击后在项目内嵌终端中运行 `npm / pnpm / yarn / bun run <name>`（优先 `packageManager` 字段，其次按 lockfile 探测，默认 npm），运行前保存未保存的 `package.json`
+- 验证：`pnpm exec tsc --noEmit`、`pnpm build` 通过；Rust 数据库单元测试 23 项（含同事务更新 / 删除、唯一键冲突回滚、过期主键拒绝、无主键拒绝、三种方言 SQL 生成）与更新模块 3 项通过；开发窗口 CDP E2E 验证表数据内联编辑 / 删除行保存并核对 SQLite 落盘、右键编辑 / 设为 NULL 菜单、取消更改、只读模式仅复制、`package.json` 脚本按钮执行并生成文件；版本号 0.1.4
+
 ## 体验优化（v0.1.3）
 
 - Markdown：原「阅读模式」更名为「聚焦」，移除悬停显示源码，改为点击段落原地编辑（`Ctrl+Enter` / 失焦提交、`Esc` 取消），并同步隐藏的 CodeMirror 缓冲区

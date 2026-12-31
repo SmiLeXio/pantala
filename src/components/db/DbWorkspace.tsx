@@ -86,6 +86,14 @@ export default function DbWorkspace() {
                   className="shrink-0 opacity-70"
                 />
                 <span className="max-w-[180px] truncate">{tabTitle(tab)}</span>
+                {tab.kind === "data" &&
+                  (Object.keys(tab.edits).length > 0 || tab.deletedRows.length > 0) && (
+                    <span
+                      data-testid="db-tab-dirty"
+                      title="有未保存的更改"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
+                    />
+                  )}
                 <button
                   type="button"
                   aria-label={`关闭 ${tabTitle(tab)}`}

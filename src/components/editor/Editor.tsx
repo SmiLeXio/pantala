@@ -59,6 +59,7 @@ import {
 } from "../../lib/search";
 import type { EditorSettings } from "../../lib/settings";
 import { useResolvedDark } from "../../lib/theme";
+import { isPackageJsonPath, packageScriptRunner } from "../../lib/scriptLens";
 import { useWorkspace, type MarkdownViewMode } from "../../stores/workspace";
 import { FindBar } from "./FindBar";
 import { MarkdownPreview } from "./MarkdownPreview";
@@ -278,7 +279,7 @@ function handleUpdate(update: ViewUpdate) {
   notifyTabChange(tabId);
 }
 
-function baseExtensions(settings: EditorSettings, dark: boolean): Extension[] {
+function baseExtensions(settings: EditorSettings, dark: boolean, path?: string): Extension[] {
   return [
     EditorState.allowMultipleSelections.of(true),
     highlightSpecialChars(),
@@ -305,6 +306,7 @@ function baseExtensions(settings: EditorSettings, dark: boolean): Extension[] {
     ]),
     ...configExtensions(settings, dark),
     languageSlot.of([]),
+    ...(isPackageJsonPath(path) && path ? [packageScriptRunner(path)] : []),
   ];
 }
 
@@ -551,7 +553,7 @@ export function Editor({ paneId }: { paneId: PaneId }) {
       state = EditorState.create({
         doc: tab.content,
         selection: clampSelection(sel.anchor, sel.head, tab.content.length),
-        extensions: [baseExtensions(settingsRef.current, darkRef.current)],
+        extensions: [baseExtensions(settingsRef.current, darkRef.current, tab.path)],
       });
       editorStates.set(paneTabId, state);
     }
@@ -562,7 +564,7 @@ export function Editor({ paneId }: { paneId: PaneId }) {
         selection: saved
           ? clampSelection(saved.anchor, saved.head, tab.content.length)
           : undefined,
-        extensions: [baseExtensions(settingsRef.current, darkRef.current)],
+        extensions: [baseExtensions(settingsRef.current, darkRef.current, tab.path)],
       });
       editorStates.set(paneTabId, state);
     }

@@ -7,7 +7,9 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::{Connection};
 
-use super::model::{DbConnection, DbKind, DbPageResult, DbResult, QueryResult};
+use super::model::{
+    DbConnection, DbKind, DbPageResult, DbResult, DbRowUpdate, DbSaveResult, QueryResult,
+};
 use crate::commands::error::AppError;
 
 pub mod convert;
@@ -154,6 +156,30 @@ impl DbPool {
             }
             DbPool::Sqlite { pool, .. } => {
                 sqlite::table_data(pool, schema, table, limit, offset, order_by, order_dir, filter_column, filter_value).await
+            }
+        }
+    }
+
+    /// Apply pending cell updates and row deletions in a single transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn apply_table_changes(
+        &self,
+        database: Option<&str>,
+        schema: &str,
+        table: &str,
+        updates: &[DbRowUpdate],
+        deletes: &[Vec<serde_json::Value>],
+    ) -> DbResult<DbSaveResult> {
+        match self {
+            DbPool::MySql(pool) => {
+                let db = database.ok_or_else(|| AppError::new("DB.NO_DATABASE", "请先选择数据库"))?;
+                mysql::apply_table_changes(pool, db, table, updates, deletes).await
+            }
+            DbPool::Postgres(pool) => {
+                postgres::apply_table_changes(pool, schema, table, updates, deletes).await
+            }
+            DbPool::Sqlite { pool, .. } => {
+                sqlite::apply_table_changes(pool, schema, table, updates, deletes).await
             }
         }
     }

@@ -176,6 +176,30 @@ pub struct DbPageResult {
     pub has_more: bool,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbColumnChange {
+    pub column: String,
+    pub value: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbRowUpdate {
+    /// Primary key values aligned with `DbPageResult::primary_keys`.
+    pub key: Vec<serde_json::Value>,
+    pub changes: Vec<DbColumnChange>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbSaveResult {
+    pub updated_rows: u64,
+    pub updated_cells: u64,
+    pub deleted_rows: u64,
+    pub elapsed_ms: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryHistoryEntry {

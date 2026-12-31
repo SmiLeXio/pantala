@@ -141,6 +141,8 @@ interface TerminalState {
 
   /** Show the panel and focus the tab for `cwd`, creating one if needed. */
   openAt: (cwd: string) => Promise<void>;
+  /** Open/reuse the terminal for `cwd` and type a command into it. */
+  runAt: (cwd: string, command: string) => Promise<void>;
   /** Ctrl+` / rail button: hide when this project's terminal is focused, otherwise open it. */
   openForProject: (cwd: string) => Promise<void>;
   /** Always create a fresh tab in `cwd`. */
@@ -211,6 +213,35 @@ export const useTerminals = create<TerminalState>((set, get) => {
         return;
       }
       await createTab(cwd);
+    },
+
+    async runAt(cwd, command) {
+      const target = normCwd(cwd);
+      let tab = get().tabs.find((item) => normCwd(item.cwd) === target);
+      if (tab && tab.exited) {
+        await get().restartTab(tab.id);
+        tab = get().tabs.find((item) => item.id === tab?.id);
+      } else if (!tab) {
+        await createTab(cwd);
+        tab = get().tabs.find((item) => normCwd(item.cwd) === target);
+      } else {
+        set({ activeId: tab.id, visible: true });
+      }
+      if (!tab) throw new Error("无法创建终端标签");
+      for (let i = 0; i < 120; i += 1) {
+        const current = get().tabs.find((item) => item.id === tab?.id);
+        if (!current) throw new Error("终端标签已关闭");
+        if (current.error) throw new Error(current.error);
+        if (current.ptyId !== null) {
+          // Give the shell a moment to finish drawing its first prompt; input typed
+          // earlier is still buffered by the PTY but this keeps output tidy.
+          await new Promise((resolve) => setTimeout(resolve, 180));
+          await terminalWrite(current.ptyId, `${command}\r`);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error("终端启动超时");
     },
 
     async openForProject(cwd) {

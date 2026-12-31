@@ -394,6 +394,59 @@ pub async fn table_data(
     })
 }
 
+pub async fn apply_table_changes(
+    pool: &PgPool,
+    schema: &str,
+    table: &str,
+    updates: &[super::super::model::DbRowUpdate],
+    deletes: &[Vec<Value>],
+) -> DbResult<super::super::model::DbSaveResult> {
+    use super::super::edit::{plan_changes, Dialect, StatementKind};
+    use super::super::model::DbSaveResult;
+
+    let started = std::time::Instant::now();
+    let schema = if schema.trim().is_empty() { "public" } else { schema };
+    let columns_meta = list_columns(pool, schema, table).await?;
+    let qualified = format!("{}.{}", quote_ident(schema), quote_ident(table));
+    let plan = plan_changes(Dialect::Postgres, &qualified, &columns_meta, updates, deletes)?;
+    if plan.statements.is_empty() {
+        return Ok(DbSaveResult {
+            updated_rows: 0,
+            updated_cells: 0,
+            deleted_rows: 0,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
+    }
+    let mut tx = pool.begin().await.map_err(|e| {
+        crate::commands::error::AppError::new("DB.SAVE", "保存表更改失败").with_detail(e.to_string())
+    })?;
+    for stmt in &plan.statements {
+        let res = sqlx::query(&stmt.sql).execute(&mut *tx).await.map_err(|e| {
+            crate::commands::error::AppError::new("DB.SAVE", "保存表更改失败").with_detail(e.to_string())
+        })?;
+        let affected = res.rows_affected();
+        let label = match stmt.kind {
+            StatementKind::Update => "更新",
+            StatementKind::Delete => "删除",
+        };
+        if affected != 1 {
+            return Err(crate::commands::error::AppError::new(
+                "DB.ROW_CHANGED",
+                format!("保存已取消：{}行时影响了 {} 行，数据可能已被其他会话修改，请刷新后重试", label, affected),
+            ));
+        }
+    }
+    tx.commit().await.map_err(|e| {
+        crate::commands::error::AppError::new("DB.SAVE", "提交表更改失败").with_detail(e.to_string())
+    })?;
+    Ok(DbSaveResult {
+        updated_rows: plan.updated_rows,
+        updated_cells: plan.updated_cells,
+        deleted_rows: plan.deleted_rows,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
 fn exec_error(e: sqlx::Error) -> crate::commands::error::AppError {
     crate::commands::error::AppError::new("DB.EXECUTE", "SQL 执行失败").with_detail(e.to_string())
 }

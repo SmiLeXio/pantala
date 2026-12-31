@@ -307,6 +307,65 @@ pub async fn table_data(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+pub async fn apply_table_changes(
+    pool: &SqlitePool,
+    schema: &str,
+    table: &str,
+    updates: &[super::super::model::DbRowUpdate],
+    deletes: &[Vec<Value>],
+) -> DbResult<super::super::model::DbSaveResult> {
+    use super::super::edit::{plan_changes, Dialect, StatementKind};
+    use super::super::model::DbSaveResult;
+
+    let started = std::time::Instant::now();
+    let columns_meta = list_columns(pool, schema, table).await?;
+    let qualified = if schema.trim().is_empty() || schema == "main" {
+        quote_ident(table)
+    } else {
+        format!("{}.{}", quote_ident(schema), quote_ident(table))
+    };
+    let plan = plan_changes(Dialect::Sqlite, &qualified, &columns_meta, updates, deletes)?;
+    if plan.statements.is_empty() {
+        return Ok(DbSaveResult {
+            updated_rows: 0,
+            updated_cells: 0,
+            deleted_rows: 0,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
+    }
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::commands::error::AppError::new("DB.SAVE", "保存表更改失败").with_detail(e.to_string()))?;
+    for stmt in &plan.statements {
+        let res = sqlx::query(&stmt.sql)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| crate::commands::error::AppError::new("DB.SAVE", "保存表更改失败").with_detail(e.to_string()))?;
+        let affected = res.rows_affected();
+        let label = match stmt.kind {
+            StatementKind::Update => "更新",
+            StatementKind::Delete => "删除",
+        };
+        if affected != 1 {
+            return Err(crate::commands::error::AppError::new(
+                "DB.ROW_CHANGED",
+                format!("保存已取消：{}行时影响了 {} 行，数据可能已被其他会话修改，请刷新后重试", label, affected),
+            ));
+        }
+    }
+    tx.commit()
+        .await
+        .map_err(|e| crate::commands::error::AppError::new("DB.SAVE", "提交表更改失败").with_detail(e.to_string()))?;
+    Ok(DbSaveResult {
+        updated_rows: plan.updated_rows,
+        updated_cells: plan.updated_cells,
+        deleted_rows: plan.deleted_rows,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
 fn exec_error(e: sqlx::Error) -> crate::commands::error::AppError {
     crate::commands::error::AppError::new("DB.EXECUTE", "SQL 执行失败").with_detail(e.to_string())
 }
@@ -369,4 +428,117 @@ pub async fn execute(pool: &SqlitePool, sql: &str, max_rows: usize) -> DbResult<
         affected_rows: None,
         kind: "rows".into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::db::model::{DbColumnChange, DbRowUpdate};
+    use serde_json::json;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn memory_pool() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("open in-memory sqlite");
+        sqlx::query("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT UNIQUE, qty INTEGER)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO items (id, name, qty) VALUES (1, 'a', 1), (2, 'b', 2)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn applies_updates_and_deletes_in_one_transaction() {
+        let pool = memory_pool().await;
+        // Second update violates UNIQUE -> the whole save (including first update) rolls back.
+        let conflict = vec![
+            DbRowUpdate {
+                key: vec![json!(1)],
+                changes: vec![DbColumnChange {
+                    column: "name".into(),
+                    value: json!("c"),
+                }],
+            },
+            DbRowUpdate {
+                key: vec![json!(2)],
+                changes: vec![DbColumnChange {
+                    column: "name".into(),
+                    value: json!("c"),
+                }],
+            },
+        ];
+        assert!(apply_table_changes(&pool, "main", "items", &conflict, &[]).await.is_err());
+        let name: String = sqlx::query_scalar("SELECT name FROM items WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(name, "a");
+
+        let updates = vec![DbRowUpdate {
+            key: vec![json!(1)],
+            changes: vec![
+                DbColumnChange {
+                    column: "name".into(),
+                    value: json!("it's"),
+                },
+                DbColumnChange {
+                    column: "qty".into(),
+                    value: json!("5"),
+                },
+            ],
+        }];
+        let result = apply_table_changes(&pool, "main", "items", &updates, &[vec![json!(2)]])
+            .await
+            .unwrap();
+        assert_eq!(result.updated_rows, 1);
+        assert_eq!(result.updated_cells, 2);
+        assert_eq!(result.deleted_rows, 1);
+        let row: (String, i64) = sqlx::query_as("SELECT name, qty FROM items WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(row, ("it's".to_string(), 5));
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+
+        // Stale key must abort instead of silently updating zero rows.
+        let stale = vec![DbRowUpdate {
+            key: vec![json!(99)],
+            changes: vec![DbColumnChange {
+                column: "name".into(),
+                value: json!("x"),
+            }],
+        }];
+        let err = apply_table_changes(&pool, "main", "items", &stale, &[])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "DB.ROW_CHANGED");
+    }
+
+    #[tokio::test]
+    async fn rejects_tables_without_primary_key() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE logs (msg TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let err = apply_table_changes(&pool, "main", "logs", &[], &[vec![json!("x")]])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "DB.NO_PRIMARY_KEY");
+    }
 }

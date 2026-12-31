@@ -185,6 +185,35 @@ export const dbTableData = (
   },
 ) => invoke<DbPageResult>("db_table_data", { sessionId, ...args });
 
+export interface DbColumnChange {
+  column: string;
+  value: unknown;
+}
+
+export interface DbRowUpdate {
+  /** Primary key values aligned with `DbPageResult.primaryKeys`. */
+  key: unknown[];
+  changes: DbColumnChange[];
+}
+
+export interface DbSaveResult {
+  updatedRows: number;
+  updatedCells: number;
+  deletedRows: number;
+  elapsedMs: number;
+}
+
+export const dbTableSave = (
+  sessionId: string,
+  args: {
+    schema: string;
+    table: string;
+    updates: DbRowUpdate[];
+    deletes: unknown[][];
+    allowWrite: boolean;
+  },
+) => invoke<DbSaveResult>("db_table_save", { sessionId, ...args });
+
 export const dbExecute = (
   sessionId: string,
   args: {

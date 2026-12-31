@@ -756,3 +756,40 @@ body.row-resizing * {
   color: var(--color-muted);
   font-style: italic;
 }
+
+/* package.json script runner lens above each script entry */
+.cm-pantala-script-lens {
+  display: flex;
+  align-items: center;
+  height: 19px;
+  padding-left: 2px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+.cm-pantala-run-script {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 10.5px;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.cm-pantala-script-lens:hover .cm-pantala-run-script,
+.cm-pantala-run-script:focus-visible {
+  opacity: 1;
+  color: var(--color-accent);
+  background: var(--color-panel-2);
+  border-color: var(--color-line);
+}
+
+.cm-pantala-run-script:hover {
+  color: var(--color-accent-2);
+}

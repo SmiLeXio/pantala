@@ -1,5 +1,6 @@
 mod config;
 mod driver;
+pub(crate) mod edit;
 mod import;
 mod model;
 mod secret;
@@ -269,6 +270,50 @@ pub async fn db_table_data(
             order_dir.as_deref(),
             filter_column.as_deref(),
             filter_value.as_deref(),
+        )
+        .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn db_table_save(
+    state: State<'_, DbState>,
+    session_id: String,
+    schema: String,
+    table: String,
+    updates: Vec<DbRowUpdate>,
+    deletes: Vec<Vec<serde_json::Value>>,
+    allow_write: Option<bool>,
+) -> Result<DbSaveResult, AppError> {
+    let session = state.get(&session_id)?;
+    if session.is_read_only() {
+        return Err(AppError::new(
+            "DB.READ_ONLY",
+            "当前连接为只读模式，已拒绝保存更改",
+        ));
+    }
+    if !allow_write.unwrap_or(false) {
+        return Err(AppError::new(
+            "DB.READ_ONLY",
+            "只读模式已开启：拒绝保存更改，可在设置中开启「允许数据库写操作」后重试",
+        ));
+    }
+    if updates.is_empty() && deletes.is_empty() {
+        return Ok(DbSaveResult {
+            updated_rows: 0,
+            updated_cells: 0,
+            deleted_rows: 0,
+            elapsed_ms: 0,
+        });
+    }
+    session
+        .pool
+        .apply_table_changes(
+            session.database.as_deref(),
+            &schema,
+            &table,
+            &updates,
+            &deletes,
         )
         .await
 }

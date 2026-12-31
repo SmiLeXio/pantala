@@ -5,10 +5,15 @@ import { UiIcon } from "../icons";
 import type { QueryColumn } from "../../lib/db";
 import { cellRawText, formatCell } from "../../lib/dbSql";
 import { copyText } from "../../lib/tauri";
+import { cellEditKey, type PendingCellEdit } from "../../stores/db";
 
 export interface CellPos {
   row: number;
   col: number;
+}
+
+export interface CellRequest extends CellPos {
+  seq: number;
 }
 
 interface Props {
@@ -25,6 +30,94 @@ interface Props {
   footerNote?: string;
   /** Reports grid info to the global status bar; the grid itself has no footer. */
   onStatusChange?: (status: { left: string; right: string } | null) => void;
+  /** Enables inline cell editing. */
+  editable?: boolean;
+  /** Pending edits keyed by `${row}:${col}`; values override the loaded rows visually. */
+  edits?: Record<string, PendingCellEdit>;
+  /** Row indexes marked for deletion (shown struck through, not editable). */
+  deletedRows?: readonly number[];
+  onCommitCell?: (row: number, col: number, value: unknown, original: unknown) => void;
+  onDeleteRow?: (row: number) => void;
+  editRequest?: CellRequest | null;
+  expandRequest?: CellRequest | null;
+}
+
+function canEditValue(value: unknown): boolean {
+  return value === null || value === undefined || typeof value !== "object";
+}
+
+function CellEditor({
+  initial,
+  onCommit,
+  onCancel,
+}: {
+  initial: string;
+  onCommit: (value: string) => void;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState(initial);
+  const [touched, setTouched] = useState(false);
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  const skipBlur = useRef(false);
+  const latest = useRef({ draft, touched });
+  latest.current = { draft, touched };
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    el.select();
+  }, []);
+
+  const finish = () => {
+    skipBlur.current = true;
+    if (!latest.current.touched) {
+      onCancel();
+      return;
+    }
+    onCommit(latest.current.draft);
+  };
+
+  const cancel = () => {
+    skipBlur.current = true;
+    onCancel();
+  };
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={draft}
+      placeholder="NULL"
+      aria-label="编辑单元格"
+      data-testid="db-cell-editor"
+      onChange={(e) => {
+        setDraft(e.target.value);
+        setTouched(true);
+      }}
+      onBlur={() => {
+        if (skipBlur.current) {
+          skipBlur.current = false;
+          return;
+        }
+        finish();
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          cancel();
+        } else if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          finish();
+        } else if (e.key === "Tab") {
+          e.preventDefault();
+          finish();
+        }
+      }}
+      className="h-full w-full resize-none overflow-auto border-0 bg-bg px-1.5 py-0 font-mono text-[12px] leading-[26px] text-ink outline-none select-text"
+    />
+  );
 }
 
 const ROW_H = 27;
@@ -42,12 +135,21 @@ export function ResultGrid({
   testId = "db-result-grid",
   footerNote,
   onStatusChange,
+  editable = false,
+  edits,
+  deletedRows,
+  onCommitCell,
+  onDeleteRow,
+  editRequest = null,
+  expandRequest = null,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(420);
   const [expanded, setExpanded] = useState<CellPos | null>(null);
+  const [editing, setEditing] = useState<CellPos | null>(null);
   const [copied, setCopied] = useState(false);
+  const deletedSet = useMemo(() => new Set(deletedRows ?? []), [deletedRows]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -62,17 +164,21 @@ export function ResultGrid({
   useEffect(() => {
     setScrollTop(0);
     setExpanded(null);
+    setEditing(null);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [rows]);
+
+  const pendingCount = Object.keys(edits ?? {}).length + (deletedRows?.length ?? 0);
 
   useEffect(() => {
     if (!onStatusChange) return;
     const parts = [`${rows.length} 行`];
     if (columns.length > 0) parts.push(`${columns.length} 列`);
     if (selected) parts.push(`已选 第 ${selected.row + 1} 行 第 ${selected.col + 1} 列`);
+    if (pendingCount > 0) parts.push(`待保存 ${pendingCount} 项`);
     if (copied) parts.push("已复制单元格");
     onStatusChange({ left: parts.join(" · "), right: footerNote ?? "" });
-  }, [rows.length, columns.length, selected, copied, footerNote, onStatusChange]);
+  }, [rows.length, columns.length, selected, copied, footerNote, onStatusChange, pendingCount]);
 
   useEffect(() => {
     if (!onStatusChange) return;
@@ -110,6 +216,44 @@ export function ResultGrid({
   const visible: number[] = [];
   for (let i = start; i < end; i += 1) visible.push(i);
 
+  const getCellValue = (row: number, col: number): unknown => {
+    const pending = edits?.[cellEditKey(row, col)];
+    return pending ? pending.value : rows[row]?.[col];
+  };
+
+  const beginEdit = (pos: CellPos) => {
+    if (!editable || !onCommitCell) return;
+    if (deletedSet.has(pos.row)) return;
+    const original = rows[pos.row]?.[pos.col];
+    if (!canEditValue(original)) return;
+    const current = getCellValue(pos.row, pos.col);
+    if (!canEditValue(current)) return;
+    setExpanded(null);
+    setEditing(pos);
+    onSelect(pos);
+  };
+
+  // External requests (cell context menu) can start editing / open the detail modal.
+  const seenRequestSeq = useRef({ edit: 0, expand: 0 });
+  useEffect(() => {
+    if (!editRequest || editRequest.seq === seenRequestSeq.current.edit) return;
+    seenRequestSeq.current.edit = editRequest.seq;
+    beginEdit({ row: editRequest.row, col: editRequest.col });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editRequest]);
+  useEffect(() => {
+    if (!expandRequest || expandRequest.seq === seenRequestSeq.current.expand) return;
+    seenRequestSeq.current.expand = expandRequest.seq;
+    setEditing(null);
+    setExpanded({ row: expandRequest.row, col: expandRequest.col });
+  }, [expandRequest]);
+
+  const commitEdit = (row: number, col: number, value: string) => {
+    const original = rows[row]?.[col];
+    setEditing(null);
+    onCommitCell?.(row, col, value, original);
+  };
+
   const copyValue = (value: unknown) => {
     void copyText(cellRawText(value))
       .then(() => {
@@ -120,8 +264,9 @@ export function ResultGrid({
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (editing) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && selected) {
-      const value = rows[selected.row]?.[selected.col];
+      const value = getCellValue(selected.row, selected.col);
       if (value !== undefined) {
         e.preventDefault();
         copyValue(value);
@@ -136,7 +281,16 @@ export function ResultGrid({
     else if (e.key === "ArrowLeft") col = Math.max(0, col - 1);
     else if (e.key === "Enter") {
       e.preventDefault();
-      setExpanded(selected);
+      if (editable && onCommitCell) beginEdit(selected);
+      else setExpanded(selected);
+      return;
+    } else if (e.key === "F2" && editable && onCommitCell) {
+      e.preventDefault();
+      beginEdit(selected);
+      return;
+    } else if (e.key === "Delete" && editable && onDeleteRow) {
+      e.preventDefault();
+      if (!deletedSet.has(selected.row)) onDeleteRow(selected.row);
       return;
     } else return;
     e.preventDefault();
@@ -151,7 +305,7 @@ export function ResultGrid({
     }
   };
 
-  const expandedValue = expanded ? rows[expanded.row]?.[expanded.col] : null;
+  const expandedValue = expanded ? getCellValue(expanded.row, expanded.col) : null;
   const expandedCol = expanded ? columns[expanded.col] : null;
 
   return (
@@ -201,19 +355,27 @@ export function ResultGrid({
             <div style={{ height: rows.length * ROW_H, position: "relative" }}>
               {visible.map((ri) => {
                 const row = rows[ri];
+                const isDeletedRow = deletedSet.has(ri);
                 return (
                   <div
                     key={ri}
                     role="row"
                     data-testid="db-grid-row"
                     data-row={ri}
-                    className="absolute top-0 left-0 flex hover:bg-panel-2/45"
+                    data-deleted={isDeletedRow ? "true" : undefined}
+                    className={`absolute top-0 left-0 flex hover:bg-panel-2/45 ${
+                      isDeletedRow ? "bg-red-500/10" : ""
+                    }`}
                     style={{ height: ROW_H, width: Math.max(totalWidth, 1), transform: `translateY(${ri * ROW_H}px)` }}
                   >
                     {columns.map((_, ci) => {
-                      const value = row?.[ci];
+                      const original = row?.[ci];
+                      const pending = edits?.[cellEditKey(ri, ci)];
+                      const value = pending ? pending.value : original;
                       const f = formatCell(value);
                       const isSelected = selected?.row === ri && selected?.col === ci;
+                      const isEditing = editing?.row === ri && editing?.col === ci;
+                      const isEdited = !!pending;
                       return (
                         <div
                           key={ci}
@@ -221,24 +383,53 @@ export function ResultGrid({
                           data-testid="db-grid-cell"
                           data-row={ri}
                           data-col={ci}
-                          title={f.text}
+                          data-edited={isEdited ? "true" : undefined}
+                          data-editing={isEditing ? "true" : undefined}
+                          title={isEdited ? `${f.text}\n（已修改，未保存）` : f.text}
                           onClick={() => onSelect({ row: ri, col: ci })}
                           onDoubleClick={() => {
                             onSelect({ row: ri, col: ci });
-                            setExpanded({ row: ri, col: ci });
+                            if (isDeletedRow) return;
+                            if (editable && onCommitCell && canEditValue(original)) {
+                              beginEdit({ row: ri, col: ci });
+                            } else {
+                              setExpanded({ row: ri, col: ci });
+                            }
                           }}
-                          className={`flex shrink-0 cursor-default items-center overflow-hidden border-r border-b border-line/40 px-2 ${
-                            numericCols[ci] ? "justify-end tabular-nums" : ""
-                          } ${f.isNull ? "italic text-muted/55" : ""} ${
-                            f.blob ? "text-purple-400" : ""
-                          } ${f.json ? "text-sky-400" : ""} ${
+                          className={`relative flex shrink-0 cursor-default items-center overflow-hidden border-r border-b border-line/40 ${
+                            isEditing ? "p-0" : "px-2"
+                          } ${numericCols[ci] && !isEditing ? "justify-end tabular-nums" : ""} ${
+                            isDeletedRow
+                              ? "text-muted line-through"
+                              : f.isNull && !isEditing
+                                ? "italic text-muted/55"
+                                : ""
+                          } ${
+                            !isDeletedRow && f.blob
+                              ? "text-purple-400"
+                              : !isDeletedRow && f.json
+                                ? "text-sky-400"
+                                : ""
+                          } ${
+                            isEdited && !isDeletedRow && !isSelected
+                              ? "bg-amber-500/15 shadow-[inset_0_0_0_1px_rgba(245,158,11,0.55)]"
+                              : ""
+                          } ${
                             isSelected
                               ? "bg-accent/15 text-ink shadow-[inset_0_0_0_1px_var(--color-accent)]"
                               : "text-ink"
                           }`}
                           style={{ width: widths[ci], height: ROW_H }}
                         >
-                          <span className="truncate">{f.text}</span>
+                          {isEditing ? (
+                            <CellEditor
+                              initial={value === null ? "" : cellRawText(value)}
+                              onCommit={(next) => commitEdit(ri, ci, next)}
+                              onCancel={() => setEditing(null)}
+                            />
+                          ) : (
+                            <span className="truncate">{f.text}</span>
+                          )}
                         </div>
                       );
                     })}

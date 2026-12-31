@@ -15,13 +15,17 @@ import {
   dbListTables,
   dbOpenSession,
   dbTableData,
+  dbTableSave,
   dbTestConnection,
   newConnectionId,
   type DbColumnInfo,
+  type DbColumnChange,
   type DbConnection,
   type DbConnectionInput,
   type DbIndexInfo,
   type DbPageResult,
+  type DbRowUpdate,
+  type DbSaveResult,
   type DbSessionInfo,
   type DbTableInfo,
   type DbTestResult,
@@ -29,7 +33,7 @@ import {
   type QueryHistoryEntry,
   type QueryResult,
 } from "../lib/db";
-import { classifySql, type SqlStatement } from "../lib/dbSql";
+import { cellRawText, classifySql, type SqlStatement } from "../lib/dbSql";
 import { formatError } from "../lib/tauri";
 import { useWorkspace } from "./workspace";
 
@@ -85,6 +89,20 @@ export interface SqlDbTab {
   cancelled: boolean;
 }
 
+export interface PendingCellEdit {
+  row: number;
+  col: number;
+  value: unknown;
+}
+
+export const cellEditKey = (row: number, col: number) => `${row}:${col}`;
+
+/** True when an edited value is equivalent to the value loaded from the database. */
+export function sameCellValue(original: unknown, value: unknown): boolean {
+  if (value === null || original === null) return value === original;
+  return cellRawText(value) === cellRawText(original);
+}
+
 export interface DataDbTab {
   id: string;
   kind: "data";
@@ -102,6 +120,11 @@ export interface DataDbTab {
   data: DbPageResult | null;
   loading: boolean;
   error: string | null;
+  /** Pending cell edits keyed by `${row}:${col}`; cleared on save/reload. */
+  edits: Record<string, PendingCellEdit>;
+  /** Row indexes marked for deletion; applied on save. */
+  deletedRows: number[];
+  saving: boolean;
 }
 
 export interface StructureDbTab {
@@ -192,6 +215,18 @@ interface DbStore {
   setTablePage: (tabId: string, page: number) => void;
   setTableSort: (tabId: string, column: string) => void;
   setTableFilter: (tabId: string, column: string | null, value: string) => void;
+  setTableCell: (
+    tabId: string,
+    row: number,
+    col: number,
+    value: unknown,
+    original: unknown,
+  ) => void;
+  clearTableCell: (tabId: string, row: number, col: number) => void;
+  deleteTableRow: (tabId: string, row: number) => void;
+  restoreTableRow: (tabId: string, row: number) => void;
+  clearTableEdits: (tabId: string) => void;
+  saveTableChanges: (tabId: string, allowWrite: boolean) => Promise<DbSaveResult>;
 
   loadHistory: () => Promise<void>;
   addHistory: (entry: QueryHistoryEntry) => void;
@@ -610,6 +645,9 @@ export const useDbStore = create<DbStore>((set, get) => ({
       data: null,
       loading: false,
       error: null,
+      edits: {},
+      deletedRows: [],
+      saving: false,
     };
     set((s) => ({ tabs: [...s.tabs, tab], activeTabId: tab.id }));
     activateWorkspace();
@@ -907,7 +945,7 @@ export const useDbStore = create<DbStore>((set, get) => ({
       set((s) => ({
         tabs: s.tabs.map((t) =>
           t.id === tabId && t.kind === "data"
-            ? { ...t, data, loading: false, error: null }
+            ? { ...t, data, loading: false, error: null, edits: {}, deletedRows: [] }
             : t,
         ),
       }));
@@ -970,6 +1008,138 @@ export const useDbStore = create<DbStore>((set, get) => ({
       ),
     }));
     void get().loadTableData(tabId);
+  },
+
+  setTableCell(tabId, row, col, value, original) {
+    const tab = get().tabs.find((t) => t.id === tabId) as DataDbTab | undefined;
+    if (!tab || tab.kind !== "data" || tab.saving) return;
+    if (tab.deletedRows.includes(row)) return;
+    const key = cellEditKey(row, col);
+    set((s) => ({
+      tabs: s.tabs.map((t) => {
+        if (t.id !== tabId || t.kind !== "data") return t;
+        const edits = { ...t.edits };
+        if (sameCellValue(original, value)) delete edits[key];
+        else edits[key] = { row, col, value };
+        return { ...t, edits };
+      }),
+    }));
+  },
+
+  clearTableCell(tabId, row, col) {
+    const key = cellEditKey(row, col);
+    set((s) => ({
+      tabs: s.tabs.map((t) => {
+        if (t.id !== tabId || t.kind !== "data" || !(key in t.edits)) return t;
+        const edits = { ...t.edits };
+        delete edits[key];
+        return { ...t, edits };
+      }),
+    }));
+  },
+
+  deleteTableRow(tabId, row) {
+    set((s) => ({
+      tabs: s.tabs.map((t) => {
+        if (t.id !== tabId || t.kind !== "data" || t.saving) return t;
+        if (t.deletedRows.includes(row)) return t;
+        const edits: Record<string, PendingCellEdit> = {};
+        for (const [key, edit] of Object.entries(t.edits)) {
+          if (edit.row !== row) edits[key] = edit;
+        }
+        return { ...t, edits, deletedRows: [...t.deletedRows, row].sort((a, b) => a - b) };
+      }),
+    }));
+  },
+
+  restoreTableRow(tabId, row) {
+    set((s) => ({
+      tabs: s.tabs.map((t) =>
+        t.id === tabId && t.kind === "data" && t.deletedRows.includes(row)
+          ? { ...t, deletedRows: t.deletedRows.filter((r) => r !== row) }
+          : t,
+      ),
+    }));
+  },
+
+  clearTableEdits(tabId) {
+    set((s) => ({
+      tabs: s.tabs.map((t) =>
+        t.id === tabId && t.kind === "data" && !t.saving
+          ? { ...t, edits: {}, deletedRows: [] }
+          : t,
+      ),
+    }));
+  },
+
+  async saveTableChanges(tabId, allowWrite) {
+    const tab = get().tabs.find((t) => t.id === tabId) as DataDbTab | undefined;
+    if (!tab || tab.kind !== "data") throw new Error("数据标签不存在");
+    if (tab.saving) throw new Error("正在保存中");
+    const data = tab.data;
+    if (!data) throw new Error("表数据尚未加载");
+    if (data.primaryKeys.length === 0) throw new Error("该表没有主键，无法安全编辑或删除行");
+
+    const pkIndexes = data.primaryKeys.map((pk) => {
+      const idx = data.columns.findIndex((c) => c.name === pk);
+      if (idx < 0) throw new Error(`无法定位主键列：${pk}`);
+      return idx;
+    });
+    const rowKey = (row: number): unknown[] => {
+      const values = data.rows[row];
+      if (!values) throw new Error("行数据已变化，请刷新后重试");
+      return pkIndexes.map((idx) => values[idx]);
+    };
+
+    const deleted = new Set(tab.deletedRows);
+    const grouped = new Map<number, DbColumnChange[]>();
+    for (const edit of Object.values(tab.edits)) {
+      if (deleted.has(edit.row)) continue;
+      const column = data.columns[edit.col];
+      if (!column || !data.rows[edit.row]) continue;
+      const changes = grouped.get(edit.row) ?? [];
+      changes.push({ column: column.name, value: edit.value });
+      grouped.set(edit.row, changes);
+    }
+    const updates: DbRowUpdate[] = [...grouped.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([row, changes]) => ({ key: rowKey(row), changes }));
+    const deletes = [...tab.deletedRows].sort((a, b) => a - b).map((row) => rowKey(row));
+    if (updates.length === 0 && deletes.length === 0) {
+      return { updatedRows: 0, updatedCells: 0, deletedRows: 0, elapsedMs: 0 };
+    }
+
+    set((s) => ({
+      tabs: s.tabs.map((t) =>
+        t.id === tabId && t.kind === "data" ? { ...t, saving: true, error: null } : t,
+      ),
+    }));
+    try {
+      const info = await get().ensureSession(tab.connectionId, tab.database);
+      const result = await dbTableSave(info.sessionId, {
+        schema: tab.schema,
+        table: tab.table,
+        updates,
+        deletes,
+        allowWrite,
+      });
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.id === tabId && t.kind === "data"
+            ? { ...t, edits: {}, deletedRows: [], saving: false, error: null }
+            : t,
+        ),
+      }));
+      await get().loadTableData(tabId);
+      return result;
+    } catch (err) {
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.id === tabId && t.kind === "data" ? { ...t, saving: false } : t,
+        ),
+      }));
+      throw err;
+    }
   },
 
   async loadHistory() {
