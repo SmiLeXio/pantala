@@ -5,16 +5,19 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import {
   Cancel01Icon,
+  CommandLineIcon,
   ComputerTerminal01Icon,
   PlusSignIcon,
   Refresh01Icon,
 } from "@hugeicons/core-free-icons";
 
+import { GitOutputPanel } from "../git/GitOutputPanel";
 import { UiIcon } from "../icons";
 import { notify } from "../../lib/notify";
 import { activeRootOf } from "../../lib/project";
 import { formatError, openExternalUrl } from "../../lib/tauri";
 import { useResolvedDark } from "../../lib/theme";
+import { useGit } from "../../stores/git";
 import { attachTerminalSink, useTerminals, type TerminalTab } from "../../stores/terminal";
 import { useWorkspace } from "../../stores/workspace";
 
@@ -234,6 +237,9 @@ export function TerminalDock() {
   const setHeight = useTerminals((s) => s.setHeight);
   const closeTab = useTerminals((s) => s.closeTab);
   const restartTab = useTerminals((s) => s.restartTab);
+  const outputOpen = useGit((s) => s.outputOpen);
+  const outputActive = useGit((s) => s.outputActive);
+  const setOutputActive = useGit((s) => s.setOutputActive);
 
   const roots = useWorkspace((s) => s.roots);
   const activeRootPath = useWorkspace((s) => s.activeRootPath);
@@ -303,8 +309,9 @@ export function TerminalDock() {
     finishDrag(true);
   };
 
-  if (tabs.length === 0) return null;
-  const activeTab = tabs.find((tab) => tab.id === activeId) ?? tabs[0];
+  if (tabs.length === 0 && !outputOpen) return null;
+  const activeTab = tabs.find((tab) => tab.id === activeId) ?? tabs[0] ?? null;
+  const showOutput = outputOpen && outputActive;
 
   return (
     <>
@@ -342,7 +349,7 @@ export function TerminalDock() {
             className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {tabs.map((tab) => {
-              const selected = tab.id === activeTab.id;
+              const selected = tab.id === activeTab?.id && !showOutput;
               return (
                 <div
                   key={tab.id}
@@ -352,7 +359,10 @@ export function TerminalDock() {
                   title={tab.cwd}
                   data-testid="terminal-tab"
                   tabIndex={0}
-                  onClick={() => setActive(tab.id)}
+                  onClick={() => {
+                    setActive(tab.id);
+                    setOutputActive(false);
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
@@ -392,6 +402,31 @@ export function TerminalDock() {
                 </div>
               );
             })}
+            {outputOpen && (
+              <div
+                role="tab"
+                aria-selected={showOutput}
+                aria-label="Git 输出"
+                title="Git 命令与原始输出"
+                data-testid="git-output-tab"
+                tabIndex={0}
+                onClick={() => setOutputActive(true)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setOutputActive(true);
+                  }
+                }}
+                className={`flex h-6 max-w-44 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] transition-colors outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)] ${
+                  showOutput
+                    ? "bg-panel-2 text-ink shadow-[inset_0_0_0_1px_var(--color-line)]"
+                    : "text-muted hover:bg-panel-2/60 hover:text-ink"
+                }`}
+              >
+                <UiIcon icon={CommandLineIcon} size={12} strokeWidth={1.7} className="shrink-0" />
+                <span className="truncate">Git 输出</span>
+              </div>
+            )}
             <button
               type="button"
               aria-label="新建终端"
@@ -406,7 +441,7 @@ export function TerminalDock() {
             </button>
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            {activeTab && (
+            {activeTab && !showOutput && (
               <button
                 type="button"
                 aria-label="重新启动终端"
@@ -430,8 +465,16 @@ export function TerminalDock() {
         </div>
 
         <div className="relative min-h-0 flex-1 overflow-hidden">
+          {outputOpen && (
+            <div
+              className={`absolute inset-0 ${showOutput ? "block" : "hidden"}`}
+              data-testid="git-output-pane"
+            >
+              <GitOutputPanel />
+            </div>
+          )}
           {tabs.map((tab) => {
-            const selected = tab.id === activeTab.id;
+            const selected = tab.id === activeTab?.id && !showOutput;
             return (
               <div
                 key={tab.id}

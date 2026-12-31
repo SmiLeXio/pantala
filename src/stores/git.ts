@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { listen } from "@tauri-apps/api/event";
 
 import {
   formatError,
@@ -16,6 +17,8 @@ import {
   gitIgnorePath,
   gitLog,
   gitMerge,
+  gitOutputClear,
+  gitOutputList,
   gitPull,
   gitPush,
   gitRenameBranch,
@@ -34,9 +37,13 @@ import {
   type GitCommit,
   type GitDiffMode,
   type GitMergeResult,
+  type GitOperationEvent,
+  type GitOutputEntry,
+  type GitProgress,
   type GitRepoStatus,
   type GitWorktree,
 } from "../lib/tauri";
+import { useTerminals } from "./terminal";
 import { perfStat } from "../lib/perf";
 import { notify } from "../lib/notify";
 
@@ -66,6 +73,15 @@ export type WorktreeRemoveOutcome =
   | { ok: true; message: string }
   | { ok: false; code: string; text: string };
 
+export interface RunningGitOperation {
+  id: string;
+  repo: string;
+  op: string;
+  progress?: GitProgress | null;
+  text?: string | null;
+  queued?: number | null;
+}
+
 export type MergeOutcome =
   | { ok: true; result: GitMergeResult }
   | { ok: false; code: string; text: string };
@@ -89,6 +105,11 @@ interface GitState {
   worktrees: GitWorktree[];
   worktreesRepo: string | null;
   busy: string | null;
+  outputEntries: GitOutputEntry[];
+  outputOpen: boolean;
+  outputActive: boolean;
+  outputFocusId: number | null;
+  operation: RunningGitOperation | null;
 
   discover: (rootPaths: string[]) => Promise<void>;
   refresh: (repo?: string) => Promise<void>;
@@ -139,6 +160,11 @@ interface GitState {
   pull: (repo: string) => Promise<boolean>;
   push: (repo: string) => Promise<boolean>;
   abortOperation: (repo: string) => Promise<boolean>;
+  openOutput: (focusId?: number | null) => void;
+  closeOutput: () => void;
+  setOutputActive: (active: boolean) => void;
+  loadOutput: () => Promise<void>;
+  clearOutput: () => Promise<void>;
 }
 
 /** Normalise paths for prefix comparison (Windows case-insensitive). */
@@ -184,6 +210,48 @@ function notifyFailure(label: string, err: unknown, key?: string) {
     description: formatError(err),
     key: key ?? `git-${label}`,
   });
+}
+
+let gitEventsInitialized = false;
+
+/** Listen for Git output log and write-operation progress events from Rust. */
+export async function initGitEvents(): Promise<void> {
+  if (gitEventsInitialized) return;
+  gitEventsInitialized = true;
+  try {
+    await listen<GitOutputEntry>("git://output", (event) => {
+      const entry = event.payload;
+      useGit.setState((state) => {
+        const index = state.outputEntries.findIndex((item) => item.id === entry.id);
+        if (index === -1) {
+          return { outputEntries: [...state.outputEntries, entry] };
+        }
+        const next = state.outputEntries.slice();
+        next[index] = entry;
+        return { outputEntries: next };
+      });
+    });
+    await listen<GitOperationEvent>("git://operation", (event) => {
+      const payload = event.payload;
+      useGit.setState((state) => {
+        if (payload.phase === "done" || payload.phase === "failed") {
+          if (state.operation?.id === payload.id) return { operation: null };
+          return {};
+        }
+        const next: RunningGitOperation = {
+          id: payload.id,
+          repo: payload.repo,
+          op: payload.op,
+          progress: payload.progress ?? state.operation?.progress ?? null,
+          text: payload.text ?? null,
+          queued: payload.queued ?? 0,
+        };
+        return { operation: next };
+      });
+    });
+  } catch {
+    gitEventsInitialized = false;
+  }
 }
 
 export const useGit = create<GitState>((set, get) => {
@@ -237,6 +305,11 @@ export const useGit = create<GitState>((set, get) => {
     worktrees: [],
     worktreesRepo: null,
     busy: null,
+    outputEntries: [],
+    outputOpen: false,
+    outputActive: false,
+    outputFocusId: null,
+    operation: null,
 
     async discover(rootPaths) {
       const pairs: [string, string][] = [];
@@ -693,6 +766,37 @@ export const useGit = create<GitState>((set, get) => {
         set((s) => ({ diffVersion: s.diffVersion + 1 }));
         return msg;
       });
+    },
+
+    openOutput(focusId) {
+      set({ outputOpen: true, outputActive: true, outputFocusId: focusId ?? null });
+      useTerminals.getState().setVisible(true);
+    },
+
+    closeOutput() {
+      set({ outputOpen: false, outputActive: false, outputFocusId: null });
+    },
+
+    setOutputActive(active) {
+      set({ outputActive: active, outputFocusId: active ? get().outputFocusId : null });
+    },
+
+    async loadOutput() {
+      try {
+        const entries = await gitOutputList();
+        set({ outputEntries: entries });
+      } catch {
+        // Output list is best-effort; keep whatever events already delivered.
+      }
+    },
+
+    async clearOutput() {
+      try {
+        await gitOutputClear();
+        set({ outputEntries: [], outputFocusId: null });
+      } catch (err) {
+        notifyFailure("清空 Git 输出", err, "git-output-clear");
+      }
     },
   };
 });

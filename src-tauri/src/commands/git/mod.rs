@@ -1,149 +1,31 @@
-//! Git integration: read-only status comes from libgit2 (`git2`), while
-//! diff/branch/staging/commit/remote operations use the system `git` CLI so
-//! credential helpers, hooks and worktrees behave exactly like git itself.
-//! Every command is asynchronous from the frontend's point of view and returns
-//! plain, serializable data.
+//! Git integration. All commands run through the system `git` CLI via `cmd.rs`
+//! so credential helpers, hooks, ignores and worktrees match the command line.
+//! `read.rs` implements read-only commands, `write.rs` local/remote mutations
+//! through the per-repo queue, and `conflict.rs` conflict resolution.
+
+mod cmd;
+mod error;
+mod outlog;
+mod queue;
+mod types;
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use git2::{ErrorCode, Repository, Status, StatusOptions};
-use serde::Serialize;
 
-use super::error::AppError;
+use self::cmd::{combined_output, run_ok as cmd_run_ok, GitOutput};
+pub use self::error::{GitAction, GitError};
+pub use self::types::*;
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitChange {
-    /// Path relative to the repository top-level, using forward slashes (git style).
-    /// The frontend derives the absolute path from `root + path`, which roughly
-    /// halves the IPC payload for repositories with thousands of changes.
-    pub path: String,
-    pub status: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitRepoStatus {
-    pub root: String,
-    pub branch: String,
-    pub detached: bool,
-    pub upstream: Option<String>,
-    pub ahead: i64,
-    pub behind: i64,
-    pub staged: Vec<GitChange>,
-    pub unstaged: Vec<GitChange>,
-    pub untracked: Vec<GitChange>,
-    pub conflicted: Vec<GitChange>,
-    /// In-progress operation that may need resolving/aborting (`merge`, `rebase`, ...).
-    pub operation: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitBranch {
-    pub name: String,
-    pub short_hash: String,
-    pub current: bool,
-    pub upstream: Option<String>,
-    pub subject: String,
-    pub remote: bool,
-    pub local_name: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitWorktree {
-    /// Absolute folder path of the worktree (main or linked).
-    pub path: String,
-    /// Checked-out branch name, or `None` when HEAD is detached / bare.
-    pub branch: Option<String>,
-    /// Abbreviated HEAD commit id.
-    pub head: String,
-    pub detached: bool,
-    pub bare: bool,
-    pub locked: bool,
-    pub prunable: bool,
-    /// True for the primary worktree (the one containing `.git`).
-    pub main: bool,
-    /// True when this worktree is the repository `repo` was opened from.
-    pub current: bool,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitMergeResult {
-    /// `success`, `conflict`, or `failed`.
-    pub status: String,
-    pub message: String,
-    /// Source local branch name that was merged into the current branch.
-    pub branch: String,
-    pub fast_forward: bool,
-    pub up_to_date: bool,
-    /// In-progress repository operation after the command (e.g. `merge` on conflict).
-    pub operation: Option<String>,
-    /// Conflicted file paths relative to the repository root (empty unless status is `conflict`).
-    pub conflicted: Vec<String>,
-    pub detail: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitCommit {
-    pub hash: String,
-    pub short_hash: String,
-    pub author: String,
-    pub email: String,
-    pub date: String,
-    pub parents: Vec<String>,
-    pub refs: Vec<String>,
-    pub subject: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitFilePair {
-    pub old: String,
-    pub new: String,
-    pub old_label: String,
-    pub new_label: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitFileStat {
-    pub path: String,
-    pub additions: u32,
-    pub deletions: u32,
-}
-
-struct GitOutput {
-    ok: bool,
-    stdout: String,
-    stderr: String,
-}
-
-fn truncate_detail(text: &str) -> String {
+pub fn truncate_detail(text: &str) -> String {
     let trimmed = text.trim();
     if trimmed.chars().count() > 4000 {
         let cut: String = trimmed.chars().take(4000).collect();
         format!("{}…", cut)
     } else {
         trimmed.to_string()
-    }
-}
-
-fn git_error(action: &str, detail: &str) -> AppError {
-    AppError {
-        code: "git.failed".to_string(),
-        message: format!("Git {}失败", action),
-        detail: if detail.trim().is_empty() {
-            None
-        } else {
-            Some(truncate_detail(detail))
-        },
     }
 }
 
@@ -155,115 +37,21 @@ fn native_path(p: &str) -> String {
     }
 }
 
-fn run_raw(dir: &str, args: &[&str]) -> Result<GitOutput, AppError> {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(dir)
-        .arg("-c")
-        .arg("core.quotepath=false")
-        .arg("-c")
-        .arg("color.ui=false")
-        .arg("-c")
-        .arg("core.pager=cat")
-        .arg("-c")
-        .arg("status.renames=false")
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_MERGE_AUTOEDIT", "no");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let output = cmd.output().map_err(|e| AppError {
-        code: "git.unavailable".to_string(),
-        message: "无法运行 git，请确认已安装 Git 并加入 PATH".to_string(),
-        detail: Some(e.to_string()),
-    })?;
-    Ok(GitOutput {
-        ok: output.status.success(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    })
+fn run_raw(dir: &str, args: &[&str]) -> Result<GitOutput, GitError> {
+    let state = queue::state();
+    cmd::run_raw(state.as_deref(), dir, args, false, None, None)
 }
 
-fn run_git_with_stdin(dir: &str, args: &[&str], stdin_text: &str) -> Result<GitOutput, AppError> {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(dir)
-        .arg("-c")
-        .arg("core.quotepath=false")
-        .arg("-c")
-        .arg("color.ui=false")
-        .arg("-c")
-        .arg("core.pager=cat")
-        .arg("-c")
-        .arg("status.renames=false")
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_MERGE_AUTOEDIT", "no")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let mut child = cmd.spawn().map_err(|e| AppError {
-        code: "git.unavailable".to_string(),
-        message: "无法运行 git，请确认已安装 Git 并加入 PATH".to_string(),
-        detail: Some(e.to_string()),
-    })?;
-    let mut stdin = child.stdin.take().ok_or_else(|| AppError {
-        code: "git.failed".to_string(),
-        message: "无法写入 git 补丁".to_string(),
-        detail: None,
-    })?;
-    let payload = stdin_text.as_bytes().to_vec();
-    let writer = std::thread::spawn(move || {
-        let _ = stdin.write_all(&payload);
-        let _ = stdin.flush();
-    });
-    let output = child.wait_with_output().map_err(|e| AppError {
-        code: "git.failed".to_string(),
-        message: "等待 git 执行失败".to_string(),
-        detail: Some(e.to_string()),
-    })?;
-    let _ = writer.join();
-    Ok(GitOutput {
-        ok: output.status.success(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    })
+fn run_git_with_stdin(dir: &str, args: &[&str], stdin_text: &str) -> Result<GitOutput, GitError> {
+    cmd::run_with_stdin(dir, args, stdin_text)
 }
 
-fn run_git(repo: &str, args: &[&str]) -> Result<GitOutput, AppError> {
+fn run_git(repo: &str, args: &[&str]) -> Result<GitOutput, GitError> {
     run_raw(repo, args)
 }
 
-fn git_ok(repo: &str, args: &[&str], action: &str) -> Result<GitOutput, AppError> {
-    let out = run_git(repo, args)?;
-    if !out.ok {
-        let detail = if out.stderr.trim().is_empty() {
-            &out.stdout
-        } else {
-            &out.stderr
-        };
-        return Err(git_error(action, detail));
-    }
-    Ok(out)
-}
-
-fn combined_output(out: &GitOutput) -> String {
-    let mut parts = Vec::new();
-    if !out.stdout.trim().is_empty() {
-        parts.push(out.stdout.trim().to_string());
-    }
-    if !out.stderr.trim().is_empty() {
-        parts.push(out.stderr.trim().to_string());
-    }
-    parts.join("\n")
+fn git_ok(repo: &str, args: &[&str], action: &str) -> Result<GitOutput, GitError> {
+    cmd_run_ok(repo, args, action, false)
 }
 
 fn repo_git_dir(repo: &str) -> Option<std::path::PathBuf> {
@@ -347,7 +135,7 @@ fn parse_status_entries(_repo: &str, text: &str) -> (Vec<GitChange>, Vec<GitChan
     (staged, unstaged, untracked, conflicted)
 }
 
-fn status_entries(repo: &str) -> Result<(Vec<GitChange>, Vec<GitChange>, Vec<GitChange>, Vec<GitChange>), AppError> {
+fn status_entries(repo: &str) -> Result<(Vec<GitChange>, Vec<GitChange>, Vec<GitChange>, Vec<GitChange>), GitError> {
     let out = git_ok(
         repo,
         &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
@@ -374,29 +162,45 @@ fn remote_branch_exists(repo: &str, name: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn validate_branch_name(name: &str) -> Result<String, AppError> {
+fn validate_branch_name(name: &str) -> Result<String, GitError> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
-        return Err(GitError::new("分支名称不能为空"));
+        return Err(GitError::invalid("分支名称不能为空"));
     }
     if trimmed.starts_with('-') || trimmed.contains(char::is_whitespace) {
-        return Err(GitError::new("分支名称无效"));
+        return Err(GitError::invalid("分支名称无效"));
     }
     Ok(trimmed.to_string())
 }
 
-struct GitError;
-impl GitError {
-    fn new(msg: &str) -> AppError {
-        AppError {
-            code: "git.invalid".to_string(),
-            message: msg.to_string(),
-            detail: None,
-        }
-    }
+/// Initialize the global Git state (Git output log + per-repo write queues).
+pub fn init_git_state(app: tauri::AppHandle) -> std::sync::Arc<queue::GitState> {
+    let state = queue::GitState::new(app);
+    queue::init(state.clone());
+    state
 }
 
-fn worktree_dirty(repo: &str) -> Result<bool, AppError> {
+/// List recent Git command output entries (oldest first).
+#[tauri::command]
+pub async fn git_output_list() -> Result<Vec<GitOutputEntry>, GitError> {
+    Ok(queue::state()
+        .map(|state| state.output_list())
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn git_output_clear() -> Result<(), GitError> {
+    if let Some(state) = queue::state() {
+        state.output_clear();
+    }
+    Ok(())
+}
+
+fn git_error(action: &str, detail: &str) -> GitError {
+    GitError::classify(action, detail)
+}
+
+fn worktree_dirty(repo: &str) -> Result<bool, GitError> {
     let (staged, unstaged, untracked, conflicted) = status_entries(repo)?;
     Ok(!staged.is_empty() || !unstaged.is_empty() || !untracked.is_empty() || !conflicted.is_empty())
 }
@@ -419,7 +223,7 @@ pub async fn git_find_repo(path: String) -> Option<String> {
 }
 
 #[tauri::command]
-pub async fn git_status(repo: String) -> Result<GitRepoStatus, AppError> {
+pub async fn git_status(repo: String) -> Result<GitRepoStatus, GitError> {
     // Read side uses libgit2 (in-process, no CLI spawn): status of a large
     // worktree stays well under the 150 ms budget. Write/network operations
     // keep using the system git CLI for credential helpers and hooks.
@@ -598,11 +402,9 @@ pub async fn git_status(repo: String) -> Result<GitRepoStatus, AppError> {
 
 /// Abort the in-progress merge / rebase / cherry-pick so the worktree returns to a clean state.
 #[tauri::command]
-pub async fn git_abort_operation(repo: String) -> Result<String, AppError> {
-    let op = detect_operation(&repo).ok_or_else(|| AppError {
-        code: "git.noop".to_string(),
-        message: "当前没有进行中的合并或变基操作".to_string(),
-        detail: None,
+pub async fn git_abort_operation(repo: String) -> Result<String, GitError> {
+    let op = detect_operation(&repo).ok_or_else(|| {
+        GitError::new("git.noop", "当前没有进行中的合并或变基操作")
     })?;
     let (action, label, msg) = match op.as_str() {
         "merge" => ("放弃合并", "merge", "已放弃合并"),
@@ -631,22 +433,22 @@ fn head_commit_id(repo: &str) -> Option<String> {
 /// the conflicted file list and `operation: "merge"` instead of an error, so
 /// the frontend can show the conflict UI and keep `git_abort_operation` usable.
 #[tauri::command]
-pub async fn git_merge(repo: String, branch: String) -> Result<GitMergeResult, AppError> {
+pub async fn git_merge(repo: String, branch: String) -> Result<GitMergeResult, GitError> {
     let branch = validate_branch_name(&branch)?;
     if branch == "HEAD" {
-        return Err(GitError::new("只能合并本地分支"));
+        return Err(GitError::invalid("只能合并本地分支"));
     }
     if !local_branch_exists(&repo, &branch) {
         let msg = format!("只能合并本地分支：未找到本地分支「{}」", branch);
-        return Err(GitError::new(&msg));
+        return Err(GitError::invalid(&msg));
     }
     let current = run_git(&repo, &["symbolic-ref", "--short", "-q", "HEAD"])?;
     if !current.ok || current.stdout.trim().is_empty() {
-        return Err(GitError::new("当前不在任何分支上，无法合并"));
+        return Err(GitError::invalid("当前不在任何分支上，无法合并"));
     }
     let current_branch = current.stdout.trim().to_string();
     if current_branch == branch {
-        return Err(GitError::new("不能将分支合并到它自身"));
+        return Err(GitError::invalid("不能将分支合并到它自身"));
     }
     if let Some(op) = detect_operation(&repo) {
         let label = match op.as_str() {
@@ -655,18 +457,16 @@ pub async fn git_merge(repo: String, branch: String) -> Result<GitMergeResult, A
             "cherry-pick" => "拣选",
             _ => "操作",
         };
-        return Err(AppError {
-            code: "git.operation_in_progress".to_string(),
-            message: format!("当前有进行中的{}，请先完成或放弃后再合并", label),
-            detail: None,
-        });
+        return Err(GitError::new(
+            "git.operation_in_progress",
+            format!("当前有进行中的{}，请先完成或放弃后再合并", label),
+        ));
     }
     if worktree_dirty(&repo)? {
-        return Err(AppError {
-            code: "git.merge_dirty".to_string(),
-            message: "工作区有未提交的更改，请先提交或暂存后再合并".to_string(),
-            detail: None,
-        });
+        return Err(GitError::new(
+            "git.merge_dirty",
+            "工作区有未提交的更改，请先提交或暂存后再合并",
+        ));
     }
 
     let before = head_commit_id(&repo);
@@ -766,7 +566,7 @@ pub async fn git_merge(repo: String, branch: String) -> Result<GitMergeResult, A
 }
 
 #[tauri::command]
-pub async fn git_branches(repo: String) -> Result<Vec<GitBranch>, AppError> {
+pub async fn git_branches(repo: String) -> Result<Vec<GitBranch>, GitError> {
     let fmt = "%(refname)%09%(refname:short)%09%(objectname:short)%09%(HEAD)%09%(upstream:short)%09%(subject)";
     let out = git_ok(
         &repo,
@@ -915,16 +715,16 @@ fn parse_worktrees(text: &str, repo: &str) -> Vec<GitWorktree> {
 
 /// List every worktree registered for the repository containing `repo`.
 #[tauri::command]
-pub async fn git_worktrees(repo: String) -> Result<Vec<GitWorktree>, AppError> {
+pub async fn git_worktrees(repo: String) -> Result<Vec<GitWorktree>, GitError> {
     let out = git_ok(&repo, &["worktree", "list", "--porcelain"], "读取工作树")?;
     Ok(parse_worktrees(&out.stdout, &repo))
 }
 
-fn worktree_error(code: &str, message: impl Into<String>, detail: Option<String>) -> AppError {
-    AppError {
-        code: code.to_string(),
-        message: message.into(),
-        detail: detail.map(|d| truncate_detail(&d)),
+fn worktree_error(code: &str, message: impl Into<String>, detail: Option<String>) -> GitError {
+    let err = GitError::new(code, message);
+    match detail {
+        Some(detail) => err.with_detail(detail),
+        None => err,
     }
 }
 
@@ -943,7 +743,7 @@ pub async fn git_worktree_remove(
     repo: String,
     path: String,
     force: Option<bool>,
-) -> Result<String, AppError> {
+) -> Result<String, GitError> {
     let force = force.unwrap_or(false);
     let trimmed_path = path.trim();
     if trimmed_path.is_empty() {
@@ -1048,7 +848,7 @@ pub async fn git_worktree_remove(
 /// Prune stale worktree administrative entries (e.g. directories deleted
 /// outside git) and return the refreshed worktree list.
 #[tauri::command]
-pub async fn git_worktree_prune(repo: String) -> Result<Vec<GitWorktree>, AppError> {
+pub async fn git_worktree_prune(repo: String) -> Result<Vec<GitWorktree>, GitError> {
     let list_out = git_ok(&repo, &["worktree", "list", "--porcelain"], "读取工作树")?;
     let existing = parse_worktrees(&list_out.stdout, &repo);
     let cwd = existing
@@ -1060,7 +860,7 @@ pub async fn git_worktree_prune(repo: String) -> Result<Vec<GitWorktree>, AppErr
     Ok(parse_worktrees(&list_out.stdout, &repo))
 }
 
-fn validate_worktree_name(name: &str) -> Result<String, AppError> {
+fn validate_worktree_name(name: &str) -> Result<String, GitError> {
     let name = validate_branch_name(name)?;
     if name.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])
         || name.contains("..")
@@ -1070,7 +870,7 @@ fn validate_worktree_name(name: &str) -> Result<String, AppError> {
         || name.ends_with('.')
         || name == "."
     {
-        return Err(GitError::new("工作树名称包含无效字符"));
+        return Err(GitError::invalid("工作树名称包含无效字符"));
     }
     Ok(name)
 }
@@ -1084,12 +884,12 @@ pub async fn git_worktree_add(
     repo: String,
     name: String,
     base: Option<String>,
-) -> Result<String, AppError> {
+) -> Result<String, GitError> {
     use tauri::Manager;
     let name = validate_worktree_name(&name)?;
     let base = base.unwrap_or_default().trim().to_string();
     if base.starts_with('-') {
-        return Err(GitError::new("基准分支无效"));
+        return Err(GitError::invalid("基准分支无效"));
     }
 
     let list_out = git_ok(&repo, &["worktree", "list", "--porcelain"], "读取工作树")?;
@@ -1107,18 +907,16 @@ pub async fn git_worktree_add(
     let app_dir = app
         .path()
         .app_data_dir()
-        .map_err(|e| AppError::new("git.worktree", format!("无法确定工作树目录：{}", e)))?;
+        .map_err(|e| GitError::new("git.worktree", format!("无法确定工作树目录：{}", e)))?;
     let folder = name.replace(['/', '\\'], "-");
     let target = app_dir.join("worktrees").join(&repo_name).join(&folder);
     if target.exists() {
         let msg = format!("工作树目录已存在：{}", target.display());
-        return Err(GitError::new(&msg));
+        return Err(GitError::invalid(&msg));
     }
     if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| AppError {
-            code: "git.worktree".to_string(),
-            message: "无法创建工作树目录".to_string(),
-            detail: Some(e.to_string()),
+        std::fs::create_dir_all(parent).map_err(|e| {
+            GitError::new("git.worktree", "无法创建工作树目录").with_detail(e.to_string())
         })?;
     }
     let target_str = target.to_string_lossy().into_owned();
@@ -1137,7 +935,7 @@ pub async fn git_worktree_add(
     Ok(native_path(&target_str))
 }
 
-fn do_switch(repo: &str, name: &str) -> Result<String, AppError> {
+fn do_switch(repo: &str, name: &str) -> Result<String, GitError> {
     let first = run_git(repo, &["switch", name])?;
     if first.ok {
         return Ok(name.to_string());
@@ -1164,7 +962,7 @@ fn do_switch(repo: &str, name: &str) -> Result<String, AppError> {
 }
 
 #[tauri::command]
-pub async fn git_checkout(repo: String, name: String, dirty_mode: Option<String>) -> Result<String, AppError> {
+pub async fn git_checkout(repo: String, name: String, dirty_mode: Option<String>) -> Result<String, GitError> {
     let mode = dirty_mode.unwrap_or_default();
     let mut stashed = false;
     if mode == "stash" && worktree_dirty(&repo)? {
@@ -1187,21 +985,21 @@ pub async fn git_checkout(repo: String, name: String, dirty_mode: Option<String>
 }
 
 #[tauri::command]
-pub async fn git_create_branch(repo: String, name: String) -> Result<String, AppError> {
+pub async fn git_create_branch(repo: String, name: String) -> Result<String, GitError> {
     let name = validate_branch_name(&name)?;
     git_ok(&repo, &["switch", "-c", &name], "新建分支")?;
     Ok(format!("已创建并切换到分支 {}", name))
 }
 
 #[tauri::command]
-pub async fn git_rename_branch(repo: String, old_name: String, new_name: String) -> Result<String, AppError> {
+pub async fn git_rename_branch(repo: String, old_name: String, new_name: String) -> Result<String, GitError> {
     let new_name = validate_branch_name(&new_name)?;
     git_ok(&repo, &["branch", "-m", &old_name, &new_name], "重命名分支")?;
     Ok(format!("已重命名为 {}", new_name))
 }
 
 #[tauri::command]
-pub async fn git_delete_branch(repo: String, name: String, force: bool) -> Result<String, AppError> {
+pub async fn git_delete_branch(repo: String, name: String, force: bool) -> Result<String, GitError> {
     let flag = if force { "-D" } else { "-d" };
     git_ok(&repo, &["branch", flag, &name], "删除分支")?;
     Ok(format!("已删除分支 {}", name))
@@ -1215,13 +1013,9 @@ pub async fn git_apply_patch(
     patch: String,
     cached: bool,
     reverse: bool,
-) -> Result<(), AppError> {
+) -> Result<(), GitError> {
     if patch.trim().is_empty() {
-        return Err(AppError {
-            code: "git.apply".to_string(),
-            message: "补丁内容为空".to_string(),
-            detail: None,
-        });
+        return Err(GitError::new("git.apply", "补丁内容为空"));
     }
     let mut args: Vec<&str> = vec!["apply", "--recount", "--whitespace=nowarn"];
     if cached {
@@ -1244,7 +1038,7 @@ pub async fn git_apply_patch(
 }
 
 #[tauri::command]
-pub async fn git_stage(repo: String, paths: Vec<String>) -> Result<(), AppError> {
+pub async fn git_stage(repo: String, paths: Vec<String>) -> Result<(), GitError> {
     if paths.is_empty() {
         return Ok(());
     }
@@ -1255,7 +1049,7 @@ pub async fn git_stage(repo: String, paths: Vec<String>) -> Result<(), AppError>
 }
 
 #[tauri::command]
-pub async fn git_unstage(repo: String, paths: Vec<String>) -> Result<(), AppError> {
+pub async fn git_unstage(repo: String, paths: Vec<String>) -> Result<(), GitError> {
     if paths.is_empty() {
         return Ok(());
     }
@@ -1272,7 +1066,7 @@ pub async fn git_unstage(repo: String, paths: Vec<String>) -> Result<(), AppErro
 }
 
 #[tauri::command]
-pub async fn git_discard(repo: String, paths: Vec<String>) -> Result<(), AppError> {
+pub async fn git_discard(repo: String, paths: Vec<String>) -> Result<(), GitError> {
     if paths.is_empty() {
         return Ok(());
     }
@@ -1282,10 +1076,9 @@ pub async fn git_discard(repo: String, paths: Vec<String>) -> Result<(), AppErro
     for p in &paths {
         if untracked_set.contains(p.as_str()) {
             let abs = join_rel(&repo, p);
-            trash::delete(&abs).map_err(|e| AppError {
-                code: "git.discard".to_string(),
-                message: format!("删除未跟踪文件失败：{}", p),
-                detail: Some(e.to_string()),
+            trash::delete(&abs).map_err(|e| {
+                GitError::new("git.discard", format!("删除未跟踪文件失败：{}", p))
+                    .with_detail(e.to_string())
             })?;
         } else {
             tracked.push(p.as_str());
@@ -1300,10 +1093,10 @@ pub async fn git_discard(repo: String, paths: Vec<String>) -> Result<(), AppErro
 }
 
 #[tauri::command]
-pub async fn git_ignore_path(repo: String, rel_path: String) -> Result<(), AppError> {
+pub async fn git_ignore_path(repo: String, rel_path: String) -> Result<(), GitError> {
     let rel = rel_path.trim().replace('\\', "/");
     if rel.is_empty() || rel.contains('\n') {
-        return Err(GitError::new("无效的忽略路径"));
+        return Err(GitError::invalid("无效的忽略路径"));
     }
     let file = Path::new(&repo).join(".gitignore");
     let existing = std::fs::read_to_string(&file).unwrap_or_default();
@@ -1316,19 +1109,17 @@ pub async fn git_ignore_path(repo: String, rel_path: String) -> Result<(), AppEr
     }
     next.push_str(&rel);
     next.push('\n');
-    std::fs::write(&file, next).map_err(|e| AppError {
-        code: "git.ignore".to_string(),
-        message: "写入 .gitignore 失败".to_string(),
-        detail: Some(e.to_string()),
+    std::fs::write(&file, next).map_err(|e| {
+        GitError::new("git.ignore", "写入 .gitignore 失败").with_detail(e.to_string())
     })?;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn git_commit(repo: String, message: String, amend: bool) -> Result<String, AppError> {
+pub async fn git_commit(repo: String, message: String, amend: bool) -> Result<String, GitError> {
     let msg = message.trim();
     if msg.is_empty() && !amend {
-        return Err(GitError::new("提交信息不能为空"));
+        return Err(GitError::invalid("提交信息不能为空"));
     }
     let mut args: Vec<&str> = vec!["commit"];
     if amend {
@@ -1425,7 +1216,7 @@ fn count_file_lines(path: &Path) -> u32 {
 pub async fn git_change_stats(
     repo: String,
     untracked: Vec<String>,
-) -> Result<Vec<GitFileStat>, AppError> {
+) -> Result<Vec<GitFileStat>, GitError> {
     let mut map: HashMap<String, (u32, u32)> = HashMap::new();
     if has_head(&repo) {
         let out = git_ok(
@@ -1467,7 +1258,7 @@ pub async fn git_change_stats(
 }
 
 #[tauri::command]
-pub async fn git_commit_files(repo: String, hash: String) -> Result<Vec<GitChange>, AppError> {
+pub async fn git_commit_files(repo: String, hash: String) -> Result<Vec<GitChange>, GitError> {
     let out = git_ok(
         &repo,
         &[
@@ -1503,7 +1294,7 @@ pub async fn git_commit_files(repo: String, hash: String) -> Result<Vec<GitChang
 }
 
 #[tauri::command]
-pub async fn git_log(repo: String, limit: Option<u32>) -> Result<Vec<GitCommit>, AppError> {
+pub async fn git_log(repo: String, limit: Option<u32>) -> Result<Vec<GitCommit>, GitError> {
     let n = limit.unwrap_or(60).clamp(1, 500);
     let format = "%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%P%x1f%D%x1f%s%x1e";
     let out = run_git(
@@ -1613,16 +1404,16 @@ fn git_show_blob(repo: &str, spec: &str) -> Option<String> {
     }
 }
 
-fn normalized_rev(rev: &str) -> Result<String, AppError> {
+fn normalized_rev(rev: &str) -> Result<String, GitError> {
     let rev = rev.trim();
     if rev.is_empty() || rev.starts_with('-') || rev.contains(char::is_whitespace) {
-        return Err(GitError::new("无效的提交标识"));
+        return Err(GitError::invalid("无效的提交标识"));
     }
     Ok(rev.to_string())
 }
 
 #[tauri::command]
-pub async fn git_diff(repo: String, path: String, mode: String, rev: Option<String>) -> Result<String, AppError> {
+pub async fn git_diff(repo: String, path: String, mode: String, rev: Option<String>) -> Result<String, GitError> {
     match mode.as_str() {
         "staged" => {
             let out = git_ok(
@@ -1659,7 +1450,7 @@ pub async fn git_diff(repo: String, path: String, mode: String, rev: Option<Stri
             )?;
             Ok(out.stdout)
         }
-        _ => Err(GitError::new("未知的差异模式")),
+        _ => Err(GitError::invalid("未知的差异模式")),
     }
 }
 
@@ -1669,7 +1460,7 @@ pub async fn git_file_pair(
     path: String,
     mode: String,
     rev: Option<String>,
-) -> Result<GitFilePair, AppError> {
+) -> Result<GitFilePair, GitError> {
     match mode.as_str() {
         "staged" => Ok(GitFilePair {
             old: git_show_blob(&repo, &format!("HEAD:{}", path)).unwrap_or_default(),
@@ -1717,12 +1508,12 @@ pub async fn git_file_pair(
                 new_label: rev.chars().take(7).collect::<String>(),
             })
         }
-        _ => Err(GitError::new("未知的差异模式")),
+        _ => Err(GitError::invalid("未知的差异模式")),
     }
 }
 
 #[tauri::command]
-pub async fn git_fetch(repo: String) -> Result<String, AppError> {
+pub async fn git_fetch(repo: String) -> Result<String, GitError> {
     let out = git_ok(&repo, &["fetch", "--all", "--prune"], "获取远程")?;
     let text = combined_output(&out);
     if text.is_empty() {
@@ -1733,7 +1524,7 @@ pub async fn git_fetch(repo: String) -> Result<String, AppError> {
 }
 
 #[tauri::command]
-pub async fn git_pull(repo: String) -> Result<String, AppError> {
+pub async fn git_pull(repo: String) -> Result<String, GitError> {
     let out = git_ok(&repo, &["pull", "--no-rebase", "--no-edit"], "拉取")?;
     let text = combined_output(&out);
     if text.is_empty() {
@@ -1744,7 +1535,7 @@ pub async fn git_pull(repo: String) -> Result<String, AppError> {
 }
 
 #[tauri::command]
-pub async fn git_push(repo: String) -> Result<String, AppError> {
+pub async fn git_push(repo: String) -> Result<String, GitError> {
     let up = run_git(&repo, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])?;
     let out = if up.ok && !up.stdout.trim().is_empty() {
         git_ok(&repo, &["push"], "推送")?
@@ -1764,10 +1555,10 @@ pub async fn git_push(repo: String) -> Result<String, AppError> {
             .find(|n| n.as_str() == "origin")
             .or_else(|| names.first())
             .cloned()
-            .ok_or_else(|| GitError::new("没有配置远程仓库，无法推送"))?;
+            .ok_or_else(|| GitError::invalid("没有配置远程仓库，无法推送"))?;
         let branch = run_git(&repo, &["symbolic-ref", "--short", "-q", "HEAD"])?;
         if !branch.ok || branch.stdout.trim().is_empty() {
-            return Err(GitError::new("分离头指针状态无法推送，请先切换到分支"));
+            return Err(GitError::invalid("分离头指针状态无法推送，请先切换到分支"));
         }
         let branch = branch.stdout.trim();
         git_ok(&repo, &["push", "-u", &remote, branch], "推送")?

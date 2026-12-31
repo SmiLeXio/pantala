@@ -18,9 +18,9 @@ use commands::fs::{
 use commands::git::{
     git_abort_operation, git_apply_patch, git_branches, git_change_stats, git_checkout, git_commit,
     git_commit_files, git_create_branch, git_delete_branch, git_diff, git_discard, git_fetch,
-    git_file_pair, git_find_repo, git_ignore_path, git_log, git_merge, git_pull, git_push,
-    git_rename_branch, git_stage, git_status, git_unstage, git_worktree_add, git_worktree_prune,
-    git_worktree_remove, git_worktrees,
+    git_file_pair, git_find_repo, git_ignore_path, git_log, git_merge, git_output_clear,
+    git_output_list, git_pull, git_push, git_rename_branch, git_stage, git_status, git_unstage,
+    git_worktree_add, git_worktree_prune, git_worktree_remove, git_worktrees,
 };
 use commands::search::{cancel_search, search_content, search_files, SearchState};
 use commands::terminal::{terminal_close, terminal_open, terminal_resize, terminal_write, TerminalState};
@@ -42,6 +42,8 @@ pub fn run() {
             app.manage(DbState::default());
             app.manage(WatchState::new(app.handle().clone()));
             app.manage(TerminalState::default());
+            let git_state = commands::git::init_git_state(app.handle().clone());
+            app.manage(git_state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -83,6 +85,8 @@ pub fn run() {
             search_content,
             copy_to_clipboard,
             git_find_repo,
+            git_output_list,
+            git_output_clear,
             git_apply_patch,
             git_abort_operation,
             terminal_open,

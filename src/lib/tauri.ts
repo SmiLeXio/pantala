@@ -22,10 +22,18 @@ export interface FileContent {
   eol: string;
 }
 
+export interface GitErrorAction {
+  label: string;
+  command: string;
+}
+
 export interface AppError {
   code: string;
   message: string;
   detail?: string | null;
+  title?: string | null;
+  actions?: GitErrorAction[];
+  outlogId?: number | null;
 }
 
 export interface QuickOpenItem {
@@ -152,6 +160,68 @@ export async function copyText(text: string): Promise<void> {
 // ---------------------------------------------------------------------------
 // Git (system git CLI through Rust)
 // ---------------------------------------------------------------------------
+
+export interface GitOutputEntry {
+  id: number;
+  time: number;
+  repo: string;
+  command: string;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  errorCode: string | null;
+  errorMessage: string | null;
+}
+
+export interface GitProgress {
+  stage: string;
+  percent: number | null;
+  detail: string | null;
+  text: string;
+}
+
+export interface GitOperationEvent {
+  id: string;
+  repo: string;
+  op: string;
+  phase: "started" | "progress" | "done" | "failed";
+  progress?: GitProgress | null;
+  text?: string | null;
+  queued?: number | null;
+  error?: AppError | null;
+}
+
+export interface GitPullResult {
+  status: "up_to_date" | "fast_forward" | "merged" | "rebased" | "diverged" | "conflict";
+  message: string;
+  ahead: number;
+  behind: number;
+  operation: string | null;
+  conflicted: string[];
+  detail: string | null;
+  preferred: string | null;
+}
+
+export interface GitConflictFile {
+  path: string;
+  hasBase: boolean;
+  hasOurs: boolean;
+  hasTheirs: boolean;
+  binary: boolean;
+}
+
+export interface GitOperationStatus {
+  operation: string | null;
+  conflicted: string[];
+  canContinue: boolean;
+  canSkip: boolean;
+  canAbort: boolean;
+}
+
+export const gitOutputList = () => invoke<GitOutputEntry[]>("git_output_list");
+
+export const gitOutputClear = () => invoke<void>("git_output_clear");
 
 export interface GitChange {
   path: string;

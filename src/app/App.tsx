@@ -36,7 +36,7 @@ import { perfMark } from "../lib/perf";
 import { applyDocumentTheme, useResolvedDark } from "../lib/theme";
 import { useSearch, type ContentSearchPayload } from "../stores/search";
 import { initTerminalEvents, useTerminals } from "../stores/terminal";
-import { useGit } from "../stores/git";
+import { initGitEvents, useGit } from "../stores/git";
 import { useWorkspace, type FsChange } from "../stores/workspace";
 
 // Database UI lives in its own chunks, loaded only when the user opens the database panel.
@@ -265,6 +265,7 @@ export default function App() {
     const raf = requestAnimationFrame(() => perfMark("first-frame"));
     void useWorkspace.getState().init();
     void initTerminalEvents();
+    void initGitEvents();
     return () => cancelAnimationFrame(raf);
   }, []);
 
