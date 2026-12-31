@@ -7,6 +7,17 @@
 - 命名记录：[docs/naming.md](docs/naming.md)
 - 发版流程：[docs/release.md](docs/release.md)
 
+## Git Stash / Tag / Reflog（M22）
+
+- Git 面板顶部新增「暂存」「标签」两个一级标签，「历史」内新增「提交 / Reflog」子标签；新增 `StashView` / `TagView` / `ReflogView` 与共用 `FileChangeList`（展开的改动文件统一按文件打开差异视图），`GitView` 扩展为 `changes | history | stashes | tags`
+- Stash 后端（`extras.rs` / `read.rs`）：`git_stash_push`（`stash push --include-untracked` 可选 `-m`，无改动返回 `git.stash_empty`）、`git_stash_list`（`%gd / %H / %h / %gs / %aI`）、`git_stash_files`（`stash show --include-untracked --name-status -z --no-renames`，兼容旧版 git 回退）、`git_stash_apply`（apply / pop，冲突时返回结构化 `conflict` 结果与未合并文件路径且不丢弃 stash，其余错误按既有分类），`git_stash_drop`；`git_diff` / `git_file_pair` 新增 `stash` 模式：已跟踪改动对比 `stash^1..stash`，`-u` 保存的未跟踪文件读取第三父提交 `stash^3`，统一 / 并排差异与二进制提示可用
+- 暂存界面：可填说明并勾选是否包含未跟踪文件，存在进行中操作或冲突 / 无更改时禁用并显示原因；记录行支持应用、弹出、删除确认，展开文件列表，打开差异视图查看暂存内容；`stash@{n}` 索引随列表变化时自动清理缓存与展开状态；应用 / 弹出会刷新工作区、暂存列表与提交历史，并同步仓库内已打开的干净编辑标签
+- Tag 后端：`git_tags`（`for-each-ref --sort=-creatordate`，区分附注 / 轻量标签并剥离附注标签目标提交）、`git_tag_create`（本地校验 + `git check-ref-format` + 重名检查 + 目标 `^{commit}` 解析，说明留空创建轻量标签、填写创建 `-a -m` 附注标签）、`git_tag_delete`（仅删除本地标签）；错误码 `git.tag_invalid / git.tag_exists / git.tag_missing`
+- 标签界面：列表筛选、附注 / 轻量徽章、目标短哈希 / 创建者 / 相对时间、展开文件列表并查看提交差异、删除确认（说明不影响远端与历史）；内联新建表单含名称、目标（默认 `HEAD`）与说明
+- Reflog 后端：`git_reflog`（`git reflog --format=...` 读取选择器 / 哈希 / 操作说明 / 时间，空仓库与无记录返回空列表）、`git_reflog_reset`（校验哈希与 `soft | mixed | hard` 模式，存在进行中合并 / 变基 / 拣选时拒绝，写入队列后执行 `git reset --<mode>`）
+- Reflog 界面：筛选框、说明文字、记录行展开改动 / 复制完整哈希 / 重置；重置确认框可选软重置（保留暂存区与工作区）、混合重置（保留工作区、清空暂存区）、硬重置（丢弃所有未提交改动，红色警告），并提示可通过 Reflog 再次找回当前 HEAD；重置成功后刷新状态 / 日志 / 分支 / 工作树 / Reflog 并同步工作区标签
+- 验证：`pnpm exec tsc --noEmit`、`pnpm build` 通过；`cargo check` 通过（无新增告警）；`cargo test --lib` 51 项通过（新增 6 项：stash 列表 / name-status / 标签名校验 / 附注与轻量标签解析 / Reflog 解析 / 重置哈希校验）；在临时仓库验证了 `stash push -u`、`stash show --include-untracked --name-status -z`、按文件 `stash^1..stash` / `stash^3` 差异、`for-each-ref` 标签格式与 `reflog` 格式；未做界面级人工端到端验收，建议手动重点验证：暂存 / 应用 / 弹出冲突 / 删除、含未跟踪与二进制文件的暂存差异、附注 / 轻量标签创建与删除、名称非法与重名提示、Reflog 查看与三种重置
+
 ## SSH 远程模块：主机库 / SSH 终端 / SFTP / 脚本（M21）
 
 - 新增可选「SSH 远程」模块（`docs/remote-plan.md`，默认关闭）：`RemotePanel` 提供「主机 / 脚本 / 文件」三个标签；开启时动态 import `stores/remote.ts` 并初始化事件与数据，关闭时 `remote_shutdown` 关闭全部 SSH / SFTP 会话、取消传输、关闭远程编辑标签并重置 store；`RemoteOverlays`（密码 / 口令 / 主机指纹 / 传输冲突弹窗与脚本运行弹窗）作为全局懒加载浮层挂在 `App.tsx`

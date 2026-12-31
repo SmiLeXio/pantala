@@ -20,8 +20,10 @@ use commands::git::{
     git_commit_files, git_conflict_files, git_create_branch, git_delete_branch, git_diff,
     git_discard, git_fetch, git_file_pair, git_find_repo, git_ignore_path, git_log, git_merge,
     git_operation_action, git_operation_status, git_output_clear, git_output_list, git_pull,
-    git_push, git_rename_branch, git_resolve_conflict, git_stage, git_status, git_unstage,
-    git_worktree_add, git_worktree_prune, git_worktree_remove, git_worktrees,
+    git_push, git_reflog, git_reflog_reset, git_rename_branch, git_resolve_conflict, git_stage,
+    git_stash_apply, git_stash_drop, git_stash_files, git_stash_list, git_stash_push, git_status,
+    git_tag_create, git_tag_delete, git_tags, git_unstage, git_worktree_add, git_worktree_prune,
+    git_worktree_remove, git_worktrees,
 };
 use commands::remote::{
     remote_history_append, remote_history_clear, remote_history_load, remote_host_clear_secret,
@@ -169,7 +171,17 @@ pub fn run() {
             git_conflict_files,
             git_resolve_conflict,
             git_operation_status,
-            git_operation_action
+            git_operation_action,
+            git_stash_push,
+            git_stash_list,
+            git_stash_files,
+            git_stash_apply,
+            git_stash_drop,
+            git_tags,
+            git_tag_create,
+            git_tag_delete,
+            git_reflog,
+            git_reflog_reset
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

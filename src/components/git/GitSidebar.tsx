@@ -33,6 +33,10 @@ import { baseName, dirName, gitOperationStatus, repoForPath, useGit, type Confli
 import { useSearch } from "../../stores/search";
 import { useWorkspace } from "../../stores/workspace";
 import type { GitConflictFile, GitDiffMode, GitPullResult, GitRepoStatus } from "../../lib/tauri";
+import { relativeTime } from "./relativeTime";
+import { StashView } from "./StashView";
+import { TagView } from "./TagView";
+import { ReflogView } from "./ReflogView";
 
 type ChangeScope = ReviewScope;
 type CommitMode = "tracked" | "staged";
@@ -89,23 +93,6 @@ type ChangeRowData = TrackedRow | UntrackedRow;
 
 function uniquePaths(items: { path: string }[]): string[] {
   return [...new Set(items.map((c) => c.path))];
-}
-
-function relativeTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  const diff = Date.now() - d.getTime();
-  if (diff < 0) return "刚刚";
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "刚刚";
-  if (mins < 60) return `${mins} 分钟前`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days} 天前`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return `${months} 个月前`;
-  return `${Math.floor(days / 365)} 年前`;
 }
 
 function refBadgeClass(ref: string): string {
@@ -515,6 +502,9 @@ export function GitSidebar() {
   const resolveConflict = useGit((s) => s.resolveConflict);
   const operationAction = useGit((s) => s.operationAction);
   const refreshLog = useGit((s) => s.refreshLog);
+  const loadStashes = useGit((s) => s.loadStashes);
+  const loadTags = useGit((s) => s.loadTags);
+  const loadReflog = useGit((s) => s.loadReflog);
   const openOutput = useGit((s) => s.openOutput);
   const operation = useGit((s) => s.operation);
   const pullMode = useWorkspace((s) => s.settings.gitPullMode);
@@ -541,6 +531,7 @@ export function GitSidebar() {
   const [pullChoice, setPullChoice] = useState<{ repo: string; result: GitPullResult } | null>(null);
   const [conflictFiles, setConflictFiles] = useState<GitConflictFile[]>([]);
   const [historyQuery, setHistoryQuery] = useState("");
+  const [historyTab, setHistoryTab] = useState<"commits" | "reflog">("commits");
   const [localError, setLocalError] = useState<string | null>(null);
   const [stats, setStats] = useState<{ repo: string; map: StatMap; limited: boolean }>({
     repo: "",
@@ -580,6 +571,7 @@ export function GitSidebar() {
     setSelectedPath(null);
     setCollapsedGroups({});
     setHistoryQuery("");
+    setHistoryTab("commits");
     setCopyMenu(null);
     closeCommitDetail();
   }, [repo, closeCommitDetail]);
@@ -924,17 +916,17 @@ export function GitSidebar() {
         <button
           type="button"
           role="tab"
-          aria-label="修改"
+          aria-label={`修改 (${totalChanges})`}
+          title={`修改（${totalChanges} 处更改）`}
           aria-selected={gitView === "changes"}
           onClick={() => setGitView("changes")}
-          className={`relative flex min-w-0 flex-1 items-center justify-center gap-1 px-2 text-[12px] transition-colors ${
+          className={`relative flex min-w-0 flex-1 items-center justify-center gap-1 px-0.5 text-[11px] whitespace-nowrap transition-colors ${
             gitView === "changes"
               ? "bg-panel-2/50 font-medium text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
               : "text-muted hover:bg-panel-2/30 hover:text-ink"
           }`}
         >
           <span>修改</span>
-          {status && <span className="text-[10px] font-normal text-muted">({totalChanges})</span>}
         </button>
         <button
           type="button"
@@ -942,13 +934,41 @@ export function GitSidebar() {
           aria-label="历史"
           aria-selected={gitView === "history"}
           onClick={showHistory}
-          className={`relative flex min-w-0 flex-1 items-center justify-center px-2 text-[12px] transition-colors ${
+          className={`relative flex min-w-0 flex-1 items-center justify-center px-0.5 text-[11px] whitespace-nowrap transition-colors ${
             gitView === "history"
               ? "bg-panel-2/50 font-medium text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
               : "text-muted hover:bg-panel-2/30 hover:text-ink"
           }`}
         >
           历史
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-label="暂存"
+          aria-selected={gitView === "stashes"}
+          onClick={() => setGitView("stashes")}
+          className={`relative flex min-w-0 flex-1 items-center justify-center px-0.5 text-[11px] whitespace-nowrap transition-colors ${
+            gitView === "stashes"
+              ? "bg-panel-2/50 font-medium text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
+              : "text-muted hover:bg-panel-2/30 hover:text-ink"
+          }`}
+        >
+          暂存
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-label="标签"
+          aria-selected={gitView === "tags"}
+          onClick={() => setGitView("tags")}
+          className={`relative flex min-w-0 flex-1 items-center justify-center px-0.5 text-[11px] whitespace-nowrap transition-colors ${
+            gitView === "tags"
+              ? "bg-panel-2/50 font-medium text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
+              : "text-muted hover:bg-panel-2/30 hover:text-ink"
+          }`}
+        >
+          标签
         </button>
         <div className="flex shrink-0 items-center gap-0.5 pr-1.5">
           <button
@@ -971,6 +991,9 @@ export function GitSidebar() {
               if (repo) {
                 void refresh(repo);
                 void refreshLog(repo);
+                if (gitView === "stashes") void loadStashes(repo);
+                else if (gitView === "tags") void loadTags(repo);
+                else if (gitView === "history" && historyTab === "reflog") void loadReflog(repo);
               } else if (roots.length > 0) {
                 void discover(roots.map((r) => r.path));
               }
@@ -1480,9 +1503,51 @@ export function GitSidebar() {
             </button>
           </div>
         </div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto pb-2" data-testid="git-history">
-          <div className="sticky top-0 z-10 border-b border-line bg-panel/95 px-2 py-1.5 backdrop-blur">
+      ) : gitView === "history" ? (
+        <div className="flex min-h-0 flex-1 flex-col" data-testid="git-history">
+          <div
+            role="tablist"
+            aria-label="历史视图"
+            className="flex shrink-0 items-center gap-0.5 border-b border-line px-2 py-1.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-label="提交历史"
+              aria-selected={historyTab === "commits"}
+              onClick={() => setHistoryTab("commits")}
+              className={`h-6 min-w-0 flex-1 rounded-md px-2 text-[11px] transition-colors ${
+                historyTab === "commits"
+                  ? "bg-accent/15 font-medium text-accent-2"
+                  : "text-muted hover:bg-panel-2 hover:text-ink"
+              }`}
+            >
+              提交
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-label="引用日志"
+              aria-selected={historyTab === "reflog"}
+              onClick={() => {
+                setHistoryTab("reflog");
+                if (repo) void loadReflog(repo);
+              }}
+              className={`h-6 min-w-0 flex-1 rounded-md px-2 text-[11px] transition-colors ${
+                historyTab === "reflog"
+                  ? "bg-accent/15 font-medium text-accent-2"
+                  : "text-muted hover:bg-panel-2 hover:text-ink"
+              }`}
+            >
+              Reflog
+            </button>
+          </div>
+          {historyTab === "commits" ? (
+            <div
+              className="min-h-0 flex-1 overflow-y-auto pb-2"
+              data-testid="git-history-commits"
+            >
+              <div className="sticky top-0 z-10 border-b border-line bg-panel/95 px-2 py-1.5 backdrop-blur">
             <div className="relative">
               <UiIcon
                 icon={Search01Icon}
@@ -1605,7 +1670,15 @@ export function GitSidebar() {
               );
             })
           )}
+            </div>
+          ) : (
+            <ReflogView repo={repo} />
+          )}
         </div>
+      ) : gitView === "stashes" ? (
+        <StashView repo={repo} status={status} />
+      ) : (
+        <TagView repo={repo} />
       )}
 
       {pullChoice && (

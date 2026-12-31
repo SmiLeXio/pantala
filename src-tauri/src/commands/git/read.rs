@@ -639,6 +639,29 @@ fn normalized_rev(rev: &str) -> Result<String, GitError> {
     Ok(rev.to_string())
 }
 
+fn normalized_stash_rev(rev: &str) -> Result<String, GitError> {
+    let index = rev
+        .trim()
+        .strip_prefix("stash@{")
+        .and_then(|s| s.strip_suffix('}'))
+        .and_then(|s| s.parse::<u32>().ok())
+        .ok_or_else(|| GitError::new("git.invalid", "无效的暂存标识"))?;
+    Ok(format!("stash@{{{}}}", index))
+}
+
+fn git_object_exists(repo: &str, spec: &str) -> bool {
+    cmd::run(repo, &["cat-file", "-e", spec], true)
+        .map(|o| o.ok)
+        .unwrap_or(false)
+}
+
+/// Untracked files saved with `stash push -u` live in the stash commit's third
+/// parent and are absent from both the base commit and the stash tree.
+fn stash_file_is_untracked(repo: &str, rev: &str, path: &str) -> bool {
+    git_object_exists(repo, &format!("{}^3:{}", rev, path))
+        && !git_object_exists(repo, &format!("{}:{}", rev, path))
+}
+
 pub(super) async fn git_diff(
     repo: String,
     path: String,
@@ -701,6 +724,43 @@ pub(super) async fn git_diff(
             )?;
             Ok(out.stdout)
         }
+        "stash" => {
+            let rev = normalized_stash_rev(rev.as_deref().unwrap_or(""))?;
+            let out = if stash_file_is_untracked(&repo, &rev, &path) {
+                cmd::run_ok(
+                    &repo,
+                    &[
+                        "show",
+                        "--format=",
+                        "--no-color",
+                        "--no-ext-diff",
+                        "--no-renames",
+                        &format!("{}^3", rev),
+                        "--",
+                        &path,
+                    ],
+                    "读取暂存差异",
+                    true,
+                )?
+            } else {
+                cmd::run_ok(
+                    &repo,
+                    &[
+                        "diff",
+                        "--no-color",
+                        "--no-ext-diff",
+                        "--no-renames",
+                        &format!("{}^1", rev),
+                        &rev,
+                        "--",
+                        &path,
+                    ],
+                    "读取暂存差异",
+                    true,
+                )?
+            };
+            Ok(out.stdout)
+        }
         _ => Err(GitError::new("git.invalid", "未知的差异模式")),
     }
 }
@@ -760,6 +820,21 @@ pub(super) async fn git_file_pair(
                     "/dev/null".to_string()
                 },
                 new_label: rev.chars().take(7).collect::<String>(),
+            })
+        }
+        "stash" => {
+            let rev = normalized_stash_rev(rev.as_deref().unwrap_or(""))?;
+            let old = git_show_blob(&repo, &format!("{}^1:{}", rev, path)).unwrap_or_default();
+            let new = if stash_file_is_untracked(&repo, &rev, &path) {
+                git_show_blob(&repo, &format!("{}^3:{}", rev, path)).unwrap_or_default()
+            } else {
+                git_show_blob(&repo, &format!("{}:{}", rev, path)).unwrap_or_default()
+            };
+            Ok(GitFilePair {
+                old,
+                new,
+                old_label: "暂存前".to_string(),
+                new_label: "暂存内容".to_string(),
             })
         }
         _ => Err(GitError::new("git.invalid", "未知的差异模式")),

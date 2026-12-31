@@ -35,6 +35,7 @@ const MODE_LABEL: Record<string, string> = {
   untracked: "未跟踪",
   conflict: "冲突",
   commit: "提交",
+  stash: "暂存",
 };
 
 function escapeHtml(text: string): string {
@@ -355,7 +356,7 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
   const dir = dirName(target.path);
   const canEdit =
     target.mode === "unstaged" || target.mode === "untracked" || target.mode === "conflict";
-  const canOpenEdit = target.mode !== "commit";
+  const canOpenEdit = target.mode !== "commit" && target.mode !== "stash";
   const editingNow = editing && canEdit && !!loaded;
   const isBinary = !!loaded?.parsed.binary;
 

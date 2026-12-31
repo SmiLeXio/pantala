@@ -199,3 +199,58 @@ pub struct GitRunOptions {
     #[serde(default)]
     pub read_only: bool,
 }
+
+/// One entry from `git stash list`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitStashEntry {
+    /// Reflog-style selector, e.g. `stash@{0}`.
+    pub selector: String,
+    pub index: u32,
+    pub hash: String,
+    pub short_hash: String,
+    /// Full `%gs` subject, e.g. `WIP on main: ...` or `On main: message`.
+    pub message: String,
+    pub date: String,
+}
+
+/// Result of applying or popping a stash. A conflict leaves the stash in place
+/// and reports the unmerged paths so the UI can direct the user to resolve them.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitStashApplyResult {
+    /// `applied` | `conflict`.
+    pub status: String,
+    pub message: String,
+    pub operation: Option<String>,
+    pub conflicted: Vec<String>,
+    pub detail: Option<String>,
+}
+
+/// One tag from `git for-each-ref refs/tags`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitTag {
+    pub name: String,
+    /// Target commit full hash (annotated tags are peeled).
+    pub hash: String,
+    pub short_hash: String,
+    pub annotated: bool,
+    /// Tag message for annotated tags, target commit subject for lightweight tags.
+    pub message: String,
+    pub creator: String,
+    pub date: String,
+}
+
+/// One HEAD reflog entry.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitReflogEntry {
+    pub hash: String,
+    pub short_hash: String,
+    /// Selector such as `HEAD@{0}`.
+    pub selector: String,
+    /// Reflog subject such as `commit: ...` or `checkout: moving from ...`.
+    pub subject: String,
+    pub date: String,
+}

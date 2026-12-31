@@ -6,6 +6,7 @@
 mod cmd;
 mod conflict;
 mod error;
+mod extras;
 mod outlog;
 mod queue;
 mod read;
@@ -356,6 +357,73 @@ pub async fn git_pull(repo: String, strategy: Option<String>) -> Result<GitPullR
 #[tauri::command]
 pub async fn git_push(repo: String) -> Result<String, GitError> {
     write::git_push(repo).await
+}
+
+#[tauri::command]
+pub async fn git_stash_push(
+    repo: String,
+    message: Option<String>,
+    include_untracked: Option<bool>,
+) -> Result<String, GitError> {
+    extras::git_stash_push(repo, message, include_untracked).await
+}
+
+#[tauri::command]
+pub async fn git_stash_list(repo: String) -> Result<Vec<GitStashEntry>, GitError> {
+    extras::git_stash_list(repo).await
+}
+
+#[tauri::command]
+pub async fn git_stash_files(repo: String, index: u32) -> Result<Vec<GitChange>, GitError> {
+    extras::git_stash_files(repo, index).await
+}
+
+#[tauri::command]
+pub async fn git_stash_apply(
+    repo: String,
+    index: u32,
+    pop: bool,
+) -> Result<GitStashApplyResult, GitError> {
+    extras::git_stash_apply(repo, index, pop).await
+}
+
+#[tauri::command]
+pub async fn git_stash_drop(repo: String, index: u32) -> Result<String, GitError> {
+    extras::git_stash_drop(repo, index).await
+}
+
+#[tauri::command]
+pub async fn git_tags(repo: String) -> Result<Vec<GitTag>, GitError> {
+    extras::git_tags(repo).await
+}
+
+#[tauri::command]
+pub async fn git_tag_create(
+    repo: String,
+    name: String,
+    message: Option<String>,
+    target: Option<String>,
+) -> Result<String, GitError> {
+    extras::git_tag_create(repo, name, message, target).await
+}
+
+#[tauri::command]
+pub async fn git_tag_delete(repo: String, name: String) -> Result<String, GitError> {
+    extras::git_tag_delete(repo, name).await
+}
+
+#[tauri::command]
+pub async fn git_reflog(repo: String, limit: Option<u32>) -> Result<Vec<GitReflogEntry>, GitError> {
+    extras::git_reflog(repo, limit).await
+}
+
+#[tauri::command]
+pub async fn git_reflog_reset(
+    repo: String,
+    hash: String,
+    mode: String,
+) -> Result<String, GitError> {
+    extras::git_reflog_reset(repo, hash, mode).await
 }
 
 /// Return the initialized Git state, or a clear error if Tauri setup has not run.

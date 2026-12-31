@@ -21,10 +21,19 @@ import {
   gitOutputList,
   gitPull,
   gitPush,
+  gitReflog,
+  gitReflogReset,
   gitRenameBranch,
   gitResolveConflict,
+  gitStashApply,
+  gitStashDrop,
+  gitStashList,
+  gitStashPush,
   gitStage,
   gitStatus,
+  gitTagCreate,
+  gitTagDelete,
+  gitTags,
   gitUnstage,
   gitWorktreeAdd,
   gitWorktreePrune,
@@ -42,7 +51,10 @@ import {
   type GitOutputEntry,
   type GitProgress,
   type GitPullResult,
+  type GitReflogEntry,
   type GitRepoStatus,
+  type GitStashEntry,
+  type GitTag,
   type GitWorktree,
 } from "../lib/tauri";
 import { useTerminals } from "./terminal";
@@ -51,7 +63,7 @@ import { perfStat } from "../lib/perf";
 import { notify, type NotifyAction } from "../lib/notify";
 
 export type SidebarMode = "explorer" | "git" | "search" | "db" | "remote";
-export type GitView = "changes" | "history";
+export type GitView = "changes" | "history" | "stashes" | "tags";
 /** Which slice of uncommitted changes the Git panel shows / reviews. */
 export type ReviewScope = "all" | "staged" | "unstaged";
 
@@ -127,6 +139,12 @@ interface GitState {
   branchesRepo: string | null;
   worktrees: GitWorktree[];
   worktreesRepo: string | null;
+  stashes: GitStashEntry[];
+  stashesRepo: string | null;
+  tags: GitTag[];
+  tagsRepo: string | null;
+  reflog: GitReflogEntry[];
+  reflogRepo: string | null;
   busy: string | null;
   outputEntries: GitOutputEntry[];
   outputOpen: boolean;
@@ -160,6 +178,22 @@ interface GitState {
   closeCommitDetail: () => void;
   loadBranches: (repo: string) => Promise<void>;
   loadWorktrees: (repo: string) => Promise<void>;
+  loadStashes: (repo: string) => Promise<void>;
+  loadTags: (repo: string) => Promise<void>;
+  loadReflog: (repo: string) => Promise<void>;
+  /** Stash current changes (`git stash push -u`). */
+  stashPush: (repo: string, message?: string | null, includeUntracked?: boolean) => Promise<boolean>;
+  /** Apply (keep) or pop (drop on success) a stash entry by its numeric index. */
+  stashApply: (repo: string, index: number, pop: boolean) => Promise<boolean>;
+  stashDrop: (repo: string, index: number) => Promise<boolean>;
+  tagCreate: (
+    repo: string,
+    name: string,
+    message?: string | null,
+    target?: string | null,
+  ) => Promise<boolean>;
+  tagDelete: (repo: string, name: string) => Promise<boolean>;
+  reflogReset: (repo: string, hash: string, mode: "soft" | "mixed" | "hard") => Promise<boolean>;
   /** Create a linked worktree; resolves with its absolute path, or null on failure. */
   createWorktree: (repo: string, name: string, base?: string | null) => Promise<string | null>;
   /** Remove a listed linked worktree; `force` is only sent after explicit user confirmation. */
@@ -226,6 +260,17 @@ export function dirName(path: string): string {
   return parts.length > 1 ? parts.slice(0, -1).join("/") : "";
 }
 
+/** Reload clean editor tabs under `repo` after a reset/stash rewrote the worktree. */
+function syncRepoTabs(repo: string) {
+  const base = normPath(repo);
+  for (const tab of useWorkspace.getState().tabs) {
+    const target = normPath(tab.path);
+    if (target.startsWith(`${base}/`)) {
+      void useWorkspace.getState().syncTabFromDisk(tab.id, tab.path);
+    }
+  }
+}
+
 const OPERATION_LABELS: Record<string, string> = {
   fetch: "获取中",
   pull: "拉取中",
@@ -238,6 +283,13 @@ const OPERATION_LABELS: Record<string, string> = {
   "branch-create": "新建分支中",
   "branch-rename": "重命名分支中",
   "branch-delete": "删除分支中",
+  "stash-push": "暂存更改中",
+  "stash-apply": "应用暂存中",
+  "stash-pop": "弹出暂存中",
+  "stash-drop": "删除暂存中",
+  "tag-create": "创建标签中",
+  "tag-delete": "删除标签中",
+  reset: "重置分支中",
   commit: "提交中",
   stage: "暂存中",
   unstage: "取消暂存中",
@@ -484,6 +536,12 @@ export const useGit = create<GitState>((set, get) => {
     branchesRepo: null,
     worktrees: [],
     worktreesRepo: null,
+    stashes: [],
+    stashesRepo: null,
+    tags: [],
+    tagsRepo: null,
+    reflog: [],
+    reflogRepo: null,
     busy: null,
     outputEntries: [],
     outputOpen: false,
@@ -684,6 +742,140 @@ export const useGit = create<GitState>((set, get) => {
       } catch (err) {
         set({ worktrees: [], worktreesRepo: repo });
         notifyFailure("读取工作树", err, undefined, { repo });
+      }
+    },
+
+    async loadStashes(repo) {
+      try {
+        const stashes = await gitStashList(repo);
+        set({ stashes, stashesRepo: repo });
+      } catch (err) {
+        set({ stashes: [], stashesRepo: repo });
+        notifyFailure("读取暂存列表", err, undefined, { repo });
+      }
+    },
+
+    async loadTags(repo) {
+      try {
+        const tags = await gitTags(repo);
+        set({ tags, tagsRepo: repo });
+      } catch (err) {
+        set({ tags: [], tagsRepo: repo });
+        notifyFailure("读取标签", err, undefined, { repo });
+      }
+    },
+
+    async loadReflog(repo) {
+      try {
+        const reflog = await gitReflog(repo);
+        set({ reflog, reflogRepo: repo });
+      } catch (err) {
+        set({ reflog: [], reflogRepo: repo });
+        notifyFailure("读取 Reflog", err, undefined, { repo });
+      }
+    },
+
+    async stashPush(repo, message, includeUntracked = true) {
+      return op("暂存更改", async () => {
+        const msg = await gitStashPush(repo, message, includeUntracked);
+        await Promise.all([refreshRepo(repo), get().loadStashes(repo)]);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
+        return msg;
+      }, { repo });
+    },
+
+    async stashApply(repo, index, pop) {
+      const label = pop ? "弹出暂存" : "应用暂存";
+      set({ busy: label });
+      try {
+        const result = await gitStashApply(repo, index, pop);
+        await Promise.all([refreshRepo(repo), get().loadStashes(repo), get().refreshLog(repo)]);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
+        syncRepoTabs(repo);
+        if (result.status === "conflict") {
+          notify.error(result.message, {
+            description:
+              result.conflicted.length > 0
+                ? `冲突文件：${result.conflicted.join("、")}`
+                : undefined,
+            detail: result.detail || undefined,
+            key: `git-stash-conflict-${repo}`,
+            actions: [
+              {
+                label: "查看冲突",
+                testId: "toast-action-view-conflict",
+                onClick: () => {
+                  const first = useGit.getState().repos[repo]?.conflicted[0];
+                  useGit.getState().setSidebarMode("git");
+                  useGit.getState().setGitView("changes");
+                  if (first) void useWorkspace.getState().openFile(first.absPath);
+                },
+              },
+              {
+                label: "查看输出",
+                testId: "toast-action-view-output",
+                onClick: () => useGit.getState().openOutput(null),
+              },
+            ],
+          });
+          return false;
+        }
+        notify.success(result.message);
+        return true;
+      } catch (err) {
+        await Promise.all([refreshRepo(repo), get().loadStashes(repo)]);
+        notifyFailure(label, err, undefined, { repo });
+        return false;
+      } finally {
+        set({ busy: null });
+      }
+    },
+
+    async stashDrop(repo, index) {
+      return op("删除暂存", async () => {
+        const msg = await gitStashDrop(repo, index);
+        await get().loadStashes(repo);
+        return msg;
+      }, { repo });
+    },
+
+    async tagCreate(repo, name, message, target) {
+      return op("创建标签", async () => {
+        const msg = await gitTagCreate(repo, name, message, target);
+        await Promise.all([get().loadTags(repo), get().refreshLog(repo)]);
+        return msg;
+      }, { repo });
+    },
+
+    async tagDelete(repo, name) {
+      return op("删除标签", async () => {
+        const msg = await gitTagDelete(repo, name);
+        await Promise.all([get().loadTags(repo), get().refreshLog(repo)]);
+        return msg;
+      }, { repo });
+    },
+
+    async reflogReset(repo, hash, mode) {
+      set({ busy: "重置分支" });
+      try {
+        const msg = await gitReflogReset(repo, hash, mode);
+        await Promise.all([
+          refreshRepo(repo),
+          get().refreshLog(repo),
+          get().loadBranches(repo),
+          get().loadWorktrees(repo),
+          get().loadReflog(repo),
+        ]);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
+        syncRepoTabs(repo);
+        notify.success(msg);
+        return true;
+      } catch (err) {
+        await Promise.all([refreshRepo(repo), get().refreshLog(repo), get().loadReflog(repo)]);
+        notifyFailure("重置分支", err, undefined, { repo });
+        return false;
+      } finally {
+        set({ busy: null });
       }
     },
 
@@ -1111,6 +1303,12 @@ export const useGit = create<GitState>((set, get) => {
         branchesRepo: null,
         worktrees: [],
         worktreesRepo: null,
+        stashes: [],
+        stashesRepo: null,
+        tags: [],
+        tagsRepo: null,
+        reflog: [],
+        reflogRepo: null,
         busy: null,
         outputEntries: [],
         outputOpen: false,

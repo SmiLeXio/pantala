@@ -302,7 +302,7 @@ export interface GitFileStat {
   deletions: number;
 }
 
-export type GitDiffMode = "staged" | "unstaged" | "untracked" | "conflict" | "commit";
+export type GitDiffMode = "staged" | "unstaged" | "untracked" | "conflict" | "commit" | "stash";
 
 export const gitFindRepo = (path: string) => invoke<string | null>("git_find_repo", { path });
 
@@ -441,3 +441,82 @@ export const gitPull = (repo: string, strategy?: string) =>
   invoke<GitPullResult>("git_pull", { repo, strategy: strategy ?? null });
 
 export const gitPush = (repo: string) => invoke<string>("git_push", { repo });
+
+export interface GitStashEntry {
+  selector: string;
+  index: number;
+  hash: string;
+  shortHash: string;
+  message: string;
+  date: string;
+}
+
+export interface GitStashApplyResult {
+  status: "applied" | "conflict";
+  message: string;
+  operation: string | null;
+  conflicted: string[];
+  detail: string | null;
+}
+
+export interface GitTag {
+  name: string;
+  hash: string;
+  shortHash: string;
+  annotated: boolean;
+  message: string;
+  creator: string;
+  date: string;
+}
+
+export interface GitReflogEntry {
+  hash: string;
+  shortHash: string;
+  selector: string;
+  subject: string;
+  date: string;
+}
+
+export const gitStashPush = (repo: string, message?: string | null, includeUntracked = true) =>
+  invoke<string>("git_stash_push", {
+    repo,
+    message: message ?? null,
+    includeUntracked,
+  });
+
+export const gitStashList = (repo: string) => invoke<GitStashEntry[]>("git_stash_list", { repo });
+
+export const gitStashFiles = async (repo: string, index: number) => {
+  const files = await invoke<RawGitChange[]>("git_stash_files", { repo, index });
+  return withAbsPaths(files, repo);
+};
+
+export const gitStashApply = (repo: string, index: number, pop: boolean) =>
+  invoke<GitStashApplyResult>("git_stash_apply", { repo, index, pop });
+
+export const gitStashDrop = (repo: string, index: number) =>
+  invoke<string>("git_stash_drop", { repo, index });
+
+export const gitTags = (repo: string) => invoke<GitTag[]>("git_tags", { repo });
+
+export const gitTagCreate = (
+  repo: string,
+  name: string,
+  message?: string | null,
+  target?: string | null,
+) =>
+  invoke<string>("git_tag_create", {
+    repo,
+    name,
+    message: message ?? null,
+    target: target ?? null,
+  });
+
+export const gitTagDelete = (repo: string, name: string) =>
+  invoke<string>("git_tag_delete", { repo, name });
+
+export const gitReflog = (repo: string, limit = 100) =>
+  invoke<GitReflogEntry[]>("git_reflog", { repo, limit });
+
+export const gitReflogReset = (repo: string, hash: string, mode: "soft" | "mixed" | "hard") =>
+  invoke<string>("git_reflog_reset", { repo, hash, mode });
