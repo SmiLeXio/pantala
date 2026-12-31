@@ -52,10 +52,20 @@ export interface RootFolder {
   color: string;
 }
 
+export interface RemoteFileTabInfo {
+  hostId: string;
+  hostName: string;
+  remotePath: string;
+  /** Remote modification time (unix seconds) at the last read/write. */
+  mtime: number | null;
+}
+
 export interface Tab {
   id: string;
   path: string;
   name: string;
+  /** Present when this tab edits a file on a remote host through SFTP. */
+  remote?: RemoteFileTabInfo;
   /** Buffer text, always `\n` line endings. */
   content: string;
   savedContent: string;
@@ -179,6 +189,20 @@ interface WorkspaceState {
   refreshDir: (dir: string, silent?: boolean) => Promise<void>;
   toggleDir: (dir: string) => void;
   openFile: (path: string, paneId?: PaneId, options?: { preview?: boolean }) => Promise<void>;
+  /** Open a remote text file loaded over SFTP in an editor tab marked 「远程」. */
+  openRemoteFile: (input: {
+    hostId: string;
+    hostName: string;
+    remotePath: string;
+    content: string;
+    eol: string;
+    mtime: number | null;
+    size: number;
+  }) => void;
+  /** Close every remote editor tab without prompting (module disabled). */
+  closeRemoteTabs: () => void;
+  /** Keep remote editor tabs in sync after a remote rename. */
+  updateRemoteTabPath: (hostId: string, oldPath: string, newPath: string) => void;
   /** Turn a preview tab into a regular tab (double-click, pin, etc.). */
   promotePreviewTab: (id: string) => void;
   setActiveTab: (id: string) => void;
@@ -432,7 +456,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
   const focusTab = (id: string) => {
     const tab = get().tabs.find((t) => t.id === id);
     if (!tab) return;
-    followFileRoot(tab.path);
+    if (!tab.remote) followFileRoot(tab.path);
     set({
       paneActive: { ...get().paneActive, [tab.pane]: id },
       activePane: tab.pane,
@@ -441,7 +465,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       dbWorkspaceOpen: false,
     });
     get().persist();
-    if (get().settings.modules.git) void useGit.getState().refreshForPath(tab.path);
+    if (!tab.remote && get().settings.modules.git) void useGit.getState().refreshForPath(tab.path);
   };
 
   const scheduleAutoSave = (tabId: string) => {
@@ -724,11 +748,14 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
     persist() {
       const { roots, activeRootPath, expanded, tabs, paneActive, activePane, splitOpen, activeTabId } = get();
-      const pathOf = (id: string | null) => tabs.find((t) => t.id === id)?.path ?? null;
+      // Remote (SFTP) tabs are session-only and never restored from disk.
+      const localTabs = tabs.filter((t) => !t.remote);
+      const pathOf = (id: string | null) => localTabs.find((t) => t.id === id)?.path ?? null;
+      const activeTab = localTabs.find((t) => t.id === activeTabId);
       saveSession({
         roots,
         activeRoot: activeRootPath,
-        tabs: tabs.map((t) => ({
+        tabs: localTabs.map((t) => ({
           path: t.path,
           cursor: cursors.get(t.id) ?? null,
           scrollTop: scrollTops.get(t.id),
@@ -736,7 +763,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           pinned: t.pinned,
           preview: t.preview,
         })),
-        activePath: tabs.find((t) => t.id === activeTabId)?.path ?? null,
+        activePath: activeTab?.path ?? null,
         expanded: Object.keys(expanded).filter((k) => expanded[k]),
         paneActive: { main: pathOf(paneActive.main), side: pathOf(paneActive.side) },
         activePane,
@@ -1079,7 +1106,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     openFile: async (path, targetPane, options) => {
       const startedAt = performance.now();
       const wantPreview = options?.preview === true;
-      const existing = get().tabs.find((t) => normPath(t.path) === normPath(path));
+      const existing = get().tabs.find((t) => !t.remote && normPath(t.path) === normPath(path));
       if (existing) {
         if (!wantPreview && existing.preview) get().promotePreviewTab(existing.id);
         focusTab(existing.id);
@@ -1091,7 +1118,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         let createdId: string | null = null;
         let dupId: string | null = null;
         set((s) => {
-          const dup = s.tabs.find((t) => normPath(t.path) === normPath(path));
+          const dup = s.tabs.find((t) => !t.remote && normPath(t.path) === normPath(path));
           if (dup) {
             dupId = dup.id;
             return {};
@@ -1161,6 +1188,110 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           key: `open-file-${path}`,
         });
       }
+    },
+
+    openRemoteFile(input) {
+      const existing = get().tabs.find(
+        (t) =>
+          t.remote &&
+          t.remote.hostId === input.hostId &&
+          t.remote.remotePath === input.remotePath,
+      );
+      if (existing) {
+        focusTab(existing.id);
+        return;
+      }
+      let createdId: string | null = null;
+      set((s) => {
+        const pane: PaneId = s.activePane === "side" && !s.splitOpen ? "main" : s.activePane;
+        const tab: Tab = {
+          id: newTabId(),
+          path: input.remotePath,
+          name: baseName(input.remotePath),
+          remote: {
+            hostId: input.hostId,
+            hostName: input.hostName,
+            remotePath: input.remotePath,
+            mtime: input.mtime,
+          },
+          content: input.content,
+          savedContent: input.content,
+          dirty: false,
+          diskChanged: false,
+          missing: false,
+          encoding: "utf-8",
+          eol: input.eol || "\n",
+          pane,
+          pinned: false,
+          preview: false,
+        };
+        createdId = tab.id;
+        const layout = normalizePanes({
+          tabs: [...s.tabs, tab],
+          paneActive: { ...s.paneActive, [pane]: tab.id },
+          splitOpen: s.splitOpen,
+          activePane: pane,
+        });
+        return {
+          tabs: layout.tabs,
+          paneActive: layout.paneActive,
+          splitOpen: layout.splitOpen,
+          activePane: layout.activePane,
+          activeTabId: layout.activeTabId,
+          cursor: cursorForTab(layout.activeTabId),
+        };
+      });
+      if (createdId) get().persist();
+    },
+
+    closeRemoteTabs() {
+      const s = get();
+      if (!s.tabs.some((t) => t.remote)) return;
+      const ids = new Set(s.tabs.filter((t) => t.remote).map((t) => t.id));
+      for (const id of ids) {
+        clearAutoSaveTimer(id);
+        scrollTops.delete(id);
+      }
+      const tabs = s.tabs.filter((t) => !ids.has(t.id));
+      const paneActive: Record<PaneId, string | null> = { ...s.paneActive };
+      for (const pane of ["main", "side"] as PaneId[]) {
+        if (paneActive[pane] && ids.has(paneActive[pane] as string)) paneActive[pane] = null;
+      }
+      let splitOpen = s.splitOpen;
+      let finalTabs = tabs;
+      const sideCount = tabs.filter((t) => t.pane === "side").length;
+      const mainCount = tabs.filter((t) => t.pane === "main").length;
+      if (splitOpen && sideCount === 0) splitOpen = false;
+      if (mainCount === 0 && sideCount > 0) {
+        finalTabs = tabs.map((t) => (t.pane === "main" ? t : { ...t, pane: "main" as const }));
+        paneActive.main = paneActive.main ?? paneActive.side;
+        paneActive.side = null;
+        splitOpen = false;
+      }
+      let activePane = s.activePane;
+      if (activePane === "side" && !splitOpen) activePane = "main";
+      const layout = normalizePanes({ tabs: finalTabs, paneActive, splitOpen, activePane });
+      applyLayout(layout);
+      get().persist();
+    },
+
+    updateRemoteTabPath(hostId, oldPath, newPath) {
+      let changed = false;
+      set((s) => ({
+        tabs: s.tabs.map((t) => {
+          if (t.remote && t.remote.hostId === hostId && t.remote.remotePath === oldPath) {
+            changed = true;
+            return {
+              ...t,
+              path: newPath,
+              name: baseName(newPath),
+              remote: { ...t.remote, remotePath: newPath },
+            };
+          }
+          return t;
+        }),
+      }));
+      if (changed) get().persistSoon();
     },
 
     promotePreviewTab(id) {
@@ -1440,7 +1571,20 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       const encoding = tab.encoding || "utf-8";
       const eol = tab.eol || "\n";
       try {
-        await writeFileAtomic(tab.path, snapshot, encoding, eol);
+        let remoteMtime: number | null | undefined;
+        if (tab.remote) {
+          const { useRemote } = await import("./remote");
+          const result = await useRemote.getState().writeRemoteFile(
+            tab.remote.hostId,
+            tab.remote.remotePath,
+            snapshot,
+            eol,
+            tab.remote.mtime,
+          );
+          remoteMtime = result.mtime;
+        } else {
+          await writeFileAtomic(tab.path, snapshot, encoding, eol);
+        }
         set((s) => ({
           tabs: s.tabs.map((t) => {
             if (t.id !== id) return t;
@@ -1468,24 +1612,61 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
               diskChanged: false,
               missing: false,
               preview: false,
+              ...(t.remote && remoteMtime !== undefined
+                ? { remote: { ...t.remote, mtime: remoteMtime } }
+                : {}),
             };
           }),
         }));
         const sp = get().settingsPath;
-        if (sp && normPath(tab.path) === normPath(sp)) {
+        if (!tab.remote && sp && normPath(tab.path) === normPath(sp)) {
           await get().applySettingsFromFile(snapshot);
         } else if (!silent) {
-          get().setStatus({ kind: "info", text: `已保存 ${tab.name}` });
+          get().setStatus({
+            kind: "info",
+            text: tab.remote ? `已写回远端 ${tab.name}` : `已保存 ${tab.name}`,
+          });
         }
         get().persist();
-        if (get().settings.modules.git) void useGit.getState().refreshForPath(tab.path);
+        if (!tab.remote && get().settings.modules.git) {
+          void useGit.getState().refreshForPath(tab.path);
+        }
         return { ok: true };
       } catch (err) {
+        const errCode = (err as { code?: string } | null)?.code;
+        if (tab.remote && errCode === "REMOTE.SFTP.EXTERNAL_CHANGED") {
+          let currentMtime: number | null = null;
+          const rawDetail = (err as { detail?: string | null }).detail;
+          try {
+            const parsed = rawDetail ? (JSON.parse(rawDetail) as { mtime?: number }) : null;
+            if (typeof parsed?.mtime === "number") currentMtime = parsed.mtime;
+          } catch {
+            // keep previous timestamp
+          }
+          set((s) => ({
+            tabs: s.tabs.map((t) =>
+              t.id === id && t.remote
+                ? {
+                    ...t,
+                    diskChanged: true,
+                    remote: { ...t.remote, mtime: currentMtime ?? t.remote.mtime },
+                  }
+                : t,
+            ),
+          }));
+          notify.warning("远程文件已在外部被修改", {
+            description: "已更新远程时间戳；请检查当前内容后再次保存以覆盖",
+            key: `save-tab-${tab.id}`,
+          });
+          return { ok: false, error: "远程文件已在外部被修改" };
+        }
         const description = formatError(err);
         if (!deferErrorToast) {
           notify.error(`保存 ${tab.name} 失败`, {
             description,
-            detail: tab.path,
+            detail: tab.remote
+              ? `${tab.remote.hostName}:${tab.remote.remotePath}`
+              : tab.path,
             key: `save-tab-${tab.id}`,
           });
         }

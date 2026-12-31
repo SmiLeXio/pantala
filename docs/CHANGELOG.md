@@ -7,6 +7,17 @@
 - 命名记录：[docs/naming.md](docs/naming.md)
 - 发版流程：[docs/release.md](docs/release.md)
 
+## SSH 远程模块：主机库 / SSH 终端 / SFTP / 脚本（M21）
+
+- 新增可选「SSH 远程」模块（`docs/remote-plan.md`，默认关闭）：`RemotePanel` 提供「主机 / 脚本 / 文件」三个标签；开启时动态 import `stores/remote.ts` 并初始化事件与数据，关闭时 `remote_shutdown` 关闭全部 SSH / SFTP 会话、取消传输、关闭远程编辑标签并重置 store；`RemoteOverlays`（密码 / 口令 / 主机指纹 / 传输冲突弹窗与脚本运行弹窗）作为全局懒加载浮层挂在 `App.tsx`
+- Rust 后端（`src-tauri/src/commands/remote/`）：`store.rs` 持久化主机 / 脚本 / 历史（`%APPDATA%\com.pantala.editor\remote-*.json`），密码与私钥口令仅存 Windows 凭据管理器（服务 `pantala-remote:<hostId>`，账户 `password` / `passphrase`）；`known_hosts.rs` 校验 `~/.ssh/known_hosts`（首次未知显示 SHA-256 指纹并信任写入，不匹配红色警告且仅可本次继续、不改写 known_hosts）；`ssh.rs` 基于 russh 0.67 支持密码 / 私钥（含加密私钥口令）/ ssh-agent 认证，15 秒连接超时、30 秒 keepalive，SSH 会话 id 从 1_000_001 起分配避免与本地 PTY 冲突，复用 `terminal://output` / `terminal://exit` 与新增 `remote://ssh-state` 事件，窗口大小变更同步 `window_change`；`sftp.rs` 提供列目录 / realpath / mkdir / rename / remove / chmod / 读取与写回 UTF-8 文本（8 MB 上限、二进制与编码校验、CRLF 保留、保存前 mtime 外部修改检测）；`transfer.rs` 以 64 KB 分块流式上传下载、进度节流 100 ms、取消与重试、冲突策略 `ask / overwrite / skip / rename`；`scripts.rs` 解析 `{{参数}}` / `{{参数:默认值}}`（支持中文变量名）并展开、缺失必填参数返回 `REMOTE.SCRIPT.MISSING_PARAMS`
+- 前端 `lib/remote.ts` / `stores/remote.ts`：封装全部 Tauri 命令与类型；交互式连接循环处理主机指纹确认 / 不匹配警告、缺失或错误密码、私钥口令提示并仅在用户勾选时写入凭据管理器，一次性凭据仅缓存在当前进程内存供同主机 SFTP / 重连复用（保存主机、删除主机、关闭模块时清除）；传输队列串行执行并支持冲突「全部应用」，`remote://sftp-progress` 驱动进度与速度
+- SSH 终端集成：`stores/terminal.ts` 扩展 `kind: "ssh"` 标签与 transport 注册表（`write / resize / close / restart`），新增 `openSshTab` / `updateSshTab` / `rebindSession`；`TerminalDock` 增加 SSH 标签图标与状态点、已断开徽标、重连 / 断开状态页；`SshTerminalExtras` 显示连接状态、`user@host`、退出码 / 原因、重新连接 / 断开按钮以及按当前主机（含分组）过滤的快捷脚本条；`terminal://exit` 事件支持退出码与消息
+- SFTP 界面：`SftpPanel` 含主机选择、上级 / 路径栏 / 刷新、上传 / 新建文件夹 / 下载 / 打开 / 重命名 / 权限 / 删除工具栏、过滤框与隐藏文件开关、多选列表（Ctrl / Cmd 多选、双击进入目录或打开文件）、空状态与错误重试、底部容量与连接信息；拖拽上传使用 HTML5 文件拖放（Tauri 原生 `dragDropEnabled` 保持关闭以免破坏标签拖拽），浏览器读取拖入文件后交给后端 `remote_sftp_upload_bytes` 写入临时文件并走同一流式上传队列（单文件上限 16 MB），提示不支持拖入文件夹；`TransferQueue` 显示进度条、已传 / 总量、速度、状态，可取消 / 重试 / 清除已结束任务；本地新建 / 重命名 / chmod（含 644 / 755 快捷预设）/ 删除确认弹窗
+- 远程就地编辑：`stores/workspace.ts` 支持 `Tab.remote` 元数据与 `openRemoteFile` / `updateRemoteTabPath` / `closeRemoteTabs`；保存走 `writeRemoteFile` 写回远端并更新 mtime，遇到 `REMOTE.SFTP.EXTERNAL_CHANGED` 时提示并保留脏状态（再次保存可写回）；`TabBar` 显示「远程」徽标，隐藏项目状态点并禁用本地文件资源管理器菜单项；远程标签不写入会话持久化
+- 脚本：`RemotePanel` 脚本库支持搜索、新建 / 编辑（实时参数预览、适用目标全部主机或指定分组 / 主机）、删除确认、导入 / 导出 JSON（不含凭据）、执行历史搜索与清空；`ScriptRunDialog` 参数表单（必填校验、默认值、命令预览、复制命令）与目标选择（已连接的 SSH 终端或新开主机会话）；`SshTerminalExtras` 快捷条无参数脚本一键发送、带参数脚本打开参数弹窗；`SshTerminalExtras` / `RemotePanel` 与 store 均为懒加载模块的一部分
+- 验证：`pnpm exec tsc --noEmit`、`pnpm build` 通过；`cargo check` 通过（远程模块无新增告警）；`cargo test remote::` 10 项通过（脚本模板参数解析 / 展开 / 必填缺失 / 适用目标、SFTP 路径拼接 / 上级 / 权限格式、传输重命名与文件名解析）；未连接真实 SSH 服务器进行端到端人工验收，建议在开启远程模块后重点手动验证：主机 CRUD 与凭据保存、首次指纹确认与不匹配警告、密码 / 私钥 / Agent 登录、SSH 终端交互与断线重连、SFTP 浏览 / 上传（选择器与拖入）/ 下载 / 冲突 / 取消 / 重试 / chmod、远程编辑保存与外部修改提示、脚本模板运行 / 快捷条 / 历史 / 导入导出
+
 ## 模块化与首次设置向导（M20）
 
 - `settings.json` 新增 `modules: { git, terminal, database, remote }` 与 `onboarded`：默认 Git / 终端开启，数据库 / SSH 远程关闭，并兼容旧设置文件升级——保留全部已有设置，缺失字段按默认值补齐并写回，`onboarded` 为 false 时首次启动进入向导

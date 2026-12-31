@@ -212,7 +212,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
     const right = closeCandidates(ordered.slice(idx + 1).map((t) => t.id));
     const saved = closeCandidates(ordered.filter((t) => !t.dirty).map((t) => t.id));
     const all = closeCandidates(ordered.map((t) => t.id));
-    const root = rootForPath(roots, menuTab.path);
+    const root = menuTab.remote ? null : rootForPath(roots, menuTab.path);
     const cleanRoot = root ? root.path.replace(/[\\/]+$/, "") : "";
     const relPath = root
       ? menuTab.path.slice(cleanRoot.length).replace(/^[\\/]+/, "")
@@ -278,6 +278,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
         label: "在文件资源管理器中显示",
         icon: FolderOpenIcon,
         dividerBefore: true,
+        disabled: !!menuTab.remote,
         run: act(() => {
           void revealInExplorer(menuTab.path).catch((err) =>
             notify.error("在文件资源管理器中显示失败", {
@@ -290,6 +291,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
       {
         label: "在资源管理器视图中显示",
         icon: FolderTreeIcon,
+        disabled: !!menuTab.remote,
         run: act(() => {
           void revealInExplorerView(menuTab.path);
         }),
@@ -335,7 +337,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
             {paneTabs.map((tab) => {
               const active = tab.id === paneActive;
               const isDropTarget = dropTarget?.tabId === tab.id;
-              const project = rootForPath(roots, tab.path);
+              const project = tab.remote ? null : rootForPath(roots, tab.path);
               return (
                 <div
                   key={tab.id}
@@ -345,7 +347,7 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
                 data-pinned={tab.pinned ? "true" : undefined}
                 data-preview={tab.preview ? "true" : undefined}
                 draggable
-                title={`${tab.path}${tab.preview ? "\n预览标签（双击固定为普通标签）" : ""}${tab.pinned ? "\n已固定" : ""}${tab.diskChanged ? "\n磁盘已变更" : ""}${tab.missing ? "\n文件已被删除" : ""}`}
+                title={`${tab.remote ? `${tab.remote.hostName}:${tab.remote.remotePath}` : tab.path}${tab.remote ? "\n远程文件（Ctrl+S 写回远端）" : ""}${tab.preview ? "\n预览标签（双击固定为普通标签）" : ""}${tab.pinned ? "\n已固定" : ""}${tab.diskChanged ? (tab.remote ? "\n远程文件已变更" : "\n磁盘已变更") : ""}${tab.missing ? "\n文件已被删除" : ""}`}
                 onClick={() => setActiveTab(tab.id)}
                 onDoubleClick={(e) => {
                   if ((e.target as HTMLElement).closest("button")) return;
@@ -401,6 +403,14 @@ export function TabBar({ paneId }: { paneId: PaneId }) {
                     className="h-1.5 w-1.5 shrink-0 rounded-full"
                     style={{ backgroundColor: project.color }}
                   />
+                )}
+                {tab.remote && (
+                  <span
+                    title={`远程主机：${tab.remote.hostName}`}
+                    className="shrink-0 rounded bg-accent/15 px-1 text-[9px] leading-4 font-medium text-accent-2"
+                  >
+                    远程
+                  </span>
                 )}
                 <span className={`max-w-52 truncate ${tab.preview ? "italic" : ""}`}>
                   {tab.name}

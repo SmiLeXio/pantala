@@ -23,6 +23,17 @@ use commands::git::{
     git_push, git_rename_branch, git_resolve_conflict, git_stage, git_status, git_unstage,
     git_worktree_add, git_worktree_prune, git_worktree_remove, git_worktrees,
 };
+use commands::remote::{
+    remote_history_append, remote_history_clear, remote_history_load, remote_host_clear_secret,
+    remote_host_delete, remote_host_save, remote_host_set_secret, remote_hosts_load,
+    remote_script_delete, remote_script_save, remote_scripts_export, remote_scripts_import,
+    remote_scripts_load, remote_sftp_cancel_transfer, remote_sftp_chmod, remote_sftp_close,
+    remote_sftp_connect, remote_sftp_download, remote_sftp_list, remote_sftp_mkdir,
+    remote_sftp_read_text, remote_sftp_realpath, remote_sftp_remove, remote_sftp_rename,
+    remote_sftp_upload, remote_sftp_upload_bytes, remote_sftp_write_text, remote_shutdown, remote_ssh_connect,
+    remote_ssh_disconnect, remote_ssh_resize, remote_ssh_write, remote_template_expand,
+    remote_template_params, RemoteState,
+};
 use commands::search::{cancel_search, search_content, search_files, SearchState};
 use commands::terminal::{terminal_close, terminal_open, terminal_resize, terminal_write, TerminalState};
 use commands::update::{download_update, install_update};
@@ -43,6 +54,7 @@ pub fn run() {
             app.manage(DbState::default());
             app.manage(WatchState::new(app.handle().clone()));
             app.manage(TerminalState::default());
+            app.manage(RemoteState::default());
             let git_state = commands::git::init_git_state(app.handle().clone());
             app.manage(git_state);
             Ok(())
@@ -96,6 +108,40 @@ pub fn run() {
             terminal_write,
             terminal_resize,
             terminal_close,
+            remote_hosts_load,
+            remote_host_save,
+            remote_host_delete,
+            remote_host_set_secret,
+            remote_host_clear_secret,
+            remote_ssh_connect,
+            remote_ssh_write,
+            remote_ssh_resize,
+            remote_ssh_disconnect,
+            remote_sftp_connect,
+            remote_sftp_list,
+            remote_sftp_realpath,
+            remote_sftp_mkdir,
+            remote_sftp_rename,
+            remote_sftp_remove,
+            remote_sftp_chmod,
+            remote_sftp_read_text,
+            remote_sftp_write_text,
+            remote_sftp_close,
+            remote_sftp_upload,
+            remote_sftp_download,
+            remote_sftp_upload_bytes,
+            remote_sftp_cancel_transfer,
+            remote_scripts_load,
+            remote_script_save,
+            remote_script_delete,
+            remote_scripts_import,
+            remote_scripts_export,
+            remote_history_load,
+            remote_history_append,
+            remote_history_clear,
+            remote_template_params,
+            remote_template_expand,
+            remote_shutdown,
             git_status,
             git_change_stats,
             git_branches,

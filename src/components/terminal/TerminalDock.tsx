@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -9,6 +16,7 @@ import {
   ComputerTerminal01Icon,
   PlusSignIcon,
   Refresh01Icon,
+  ServerStackIcon,
 } from "@hugeicons/core-free-icons";
 
 import { GitOutputPanel } from "../git/GitOutputPanel";
@@ -20,6 +28,8 @@ import { useResolvedDark } from "../../lib/theme";
 import { useGit } from "../../stores/git";
 import { attachTerminalSink, useTerminals, type TerminalTab } from "../../stores/terminal";
 import { useWorkspace } from "../../stores/workspace";
+
+const SshTerminalExtras = lazy(() => import("../remote/SshTerminalExtras"));
 
 const MIN_HEIGHT = 120;
 
@@ -151,8 +161,11 @@ function TerminalSession({
     );
     const detach = attachTerminalSink(ptyId, {
       write: (data) => term.write(data),
-      exit: () => {
-        term.write("\r\n\x1b[90m[进程已退出]\x1b[0m\r\n");
+      exit: (info) => {
+        const label =
+          info?.message ||
+          (info?.code !== undefined ? `进程已退出（退出码 ${info.code}）` : "进程已退出");
+        term.write(`\r\n\x1b[90m[${label}]\x1b[0m\r\n`);
       },
     });
 
@@ -389,15 +402,23 @@ export function TerminalDock() {
                   }`}
                 >
                   <UiIcon
-                    icon={ComputerTerminal01Icon}
+                    icon={tab.kind === "ssh" ? ServerStackIcon : ComputerTerminal01Icon}
                     size={12}
                     strokeWidth={1.7}
                     className="shrink-0"
                   />
                   <span className="truncate">{tab.title}</span>
+                  {tab.kind === "ssh" && !tab.exited && (
+                    <span
+                      title={`SSH ${tab.cwd}`}
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        tab.sshState === "connected" ? "bg-emerald-400" : "bg-amber-400"
+                      }`}
+                    />
+                  )}
                   {tab.exited && (
                     <span className="shrink-0 rounded bg-red-500/10 px-1 text-[9px] leading-4 text-red-400">
-                      已退出
+                      {tab.kind === "ssh" ? "已断开" : "已退出"}
                     </span>
                   )}
                   <button
@@ -472,8 +493,8 @@ export function TerminalDock() {
             {activeTab && !showOutput && (
               <button
                 type="button"
-                aria-label="重新启动终端"
-                title="重新启动终端"
+                aria-label={activeTab.kind === "ssh" ? "重新连接 SSH" : "重新启动终端"}
+                title={activeTab.kind === "ssh" ? "重新连接 SSH" : "重新启动终端"}
                 onClick={() => void restartTab(activeTab.id)}
                 className="flex h-6 w-6 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-ink"
               >
@@ -492,6 +513,11 @@ export function TerminalDock() {
           </div>
         </div>
 
+        {activeTab?.kind === "ssh" && activeTab.ptyId !== null && !showOutput && (
+          <Suspense fallback={null}>
+            <SshTerminalExtras tab={activeTab} active={visible} />
+          </Suspense>
+        )}
         <div className="relative min-h-0 flex-1 overflow-hidden">
           {outputOpen && (
             <div
@@ -516,6 +542,32 @@ export function TerminalDock() {
                     ptyId={tab.ptyId}
                     active={visible && selected}
                   />
+                ) : tab.kind === "ssh" && tab.sshState === "connecting" ? (
+                  <div className="flex h-full items-center justify-center text-[12px] text-muted">
+                    正在连接 SSH…
+                  </div>
+                ) : tab.kind === "ssh" && (tab.sshState === "closed" || tab.sshState === "error" || tab.error) ? (
+                  <div
+                    data-testid="ssh-reconnect-failed"
+                    className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center"
+                  >
+                    <p className="text-[12px] text-muted">
+                      {tab.sshState === "error" || tab.error ? "SSH 连接失败" : "SSH 连接已断开"}
+                    </p>
+                    {(tab.sshMessage || tab.error) && (
+                      <p className="max-w-[320px] break-words text-[11px] leading-relaxed text-muted/80">
+                        {tab.sshMessage || tab.error}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="ssh-reconnect-btn"
+                      onClick={() => void restartTab(tab.id)}
+                      className="rounded border border-line px-2.5 py-1 text-[11px] text-ink hover:bg-panel-2"
+                    >
+                      重新连接
+                    </button>
+                  </div>
                 ) : tab.error ? (
                   <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
                     <p className="text-[12px] text-muted">终端启动失败</p>

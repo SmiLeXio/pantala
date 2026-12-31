@@ -62,6 +62,7 @@ const PerfPanel = lazy(() =>
 // First-run wizard and optional remote panel stay out of the startup bundle.
 const Onboarding = lazy(() => import("../components/Onboarding"));
 const RemotePanel = lazy(() => import("../components/RemotePanel"));
+const RemoteOverlays = lazy(() => import("../components/remote/RemoteOverlays"));
 // Git panels are lazy too, so turning the Git module off keeps their code unloaded.
 const GitSidebar = lazy(() =>
   import("../components/git/GitSidebar").then((m) => ({ default: m.GitSidebar })),
@@ -292,6 +293,19 @@ export default function App() {
     void initGitEvents();
   }, [settingsLoaded, onboarded, modules.git]);
 
+  // Remote module: dynamically imported only while the module is enabled.
+  useEffect(() => {
+    if (!settingsLoaded || !onboarded || !modules.remote) return;
+    let disposed = false;
+    void import("../stores/remote").then(({ initRemoteModule }) => {
+      if (disposed) return;
+      void initRemoteModule();
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [settingsLoaded, onboarded, modules.remote]);
+
   // Clean up module resources when a module is turned off (settings, wizard or
   // external settings.json edit). Disabled modules load no code: the database
   // store is imported dynamically only on the true -> false transition.
@@ -320,6 +334,15 @@ export default function App() {
     }
     if (offGit) {
       useGit.getState().shutdown();
+    }
+    if (offRemote) {
+      void import("../stores/remote")
+        .then(({ shutdownRemote }) => {
+          // Re-enabled before the chunk finished loading: keep the new session.
+          if (useWorkspace.getState().settings.modules.remote) return;
+          return shutdownRemote();
+        })
+        .catch(() => {});
     }
     if (offDatabase) {
       useWorkspace.getState().setDbWorkspaceOpen(false);
@@ -564,6 +587,11 @@ export default function App() {
       {modules.git && (
         <Suspense fallback={null}>
           <BranchPanel />
+        </Suspense>
+      )}
+      {modules.remote && (
+        <Suspense fallback={null}>
+          <RemoteOverlays />
         </Suspense>
       )}
       <WindowResizeHandles />

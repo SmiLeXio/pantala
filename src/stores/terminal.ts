@@ -14,12 +14,40 @@ export interface TerminalTab {
   id: string;
   title: string;
   cwd: string;
-  /** Rust PTY session id; null while the shell is still starting (or failed). */
+  /** Rust PTY / SSH session id; null while the shell is still starting (or failed). */
   ptyId: number | null;
   exited: boolean;
   cols: number;
   rows: number;
   error: string | null;
+  /** "local" (PTY) or "ssh" (remote shell bridged through the remote module). */
+  kind?: "local" | "ssh";
+  hostId?: string;
+  hostName?: string;
+  address?: string;
+  username?: string;
+  sshState?: "connecting" | "connected" | "closed" | "error";
+  sshMessage?: string;
+  exitCode?: number;
+}
+
+/** Transport hooks registered by optional modules (e.g. SSH) for non-local tabs. */
+export interface TerminalTransport {
+  write: (ptyId: number, data: string) => void;
+  resize: (ptyId: number, cols: number, rows: number) => void;
+  close: (ptyId: number) => Promise<void>;
+  restart?: (tab: TerminalTab) => Promise<void>;
+}
+
+const transports = new Map<string, TerminalTransport>();
+
+export function registerTerminalTransport(kind: string, transport: TerminalTransport): void {
+  transports.set(kind, transport);
+}
+
+function transportForTab(tab: TerminalTab | undefined): TerminalTransport | undefined {
+  if (!tab?.kind || tab.kind === "local") return undefined;
+  return transports.get(tab.kind);
 }
 
 const HEIGHT_KEY = "pantala.terminalHeight";
@@ -65,14 +93,20 @@ function newTabId(): string {
 // mounted (e.g. the first shell prompt) is buffered until attach.
 // ---------------------------------------------------------------------------
 
+export interface TerminalExitInfo {
+  code?: number;
+  message?: string;
+}
+
 interface TerminalSink {
   write: (data: string) => void;
-  exit: () => void;
+  exit: (info?: TerminalExitInfo) => void;
 }
 
 interface SessionBuffer {
   data: string;
   exited: boolean;
+  exitInfo?: TerminalExitInfo;
 }
 
 const MAX_SESSION_BUFFER = 256 * 1024;
@@ -98,16 +132,32 @@ export async function initTerminalEvents(): Promise<void> {
       appendBuffer(id, data);
       sinks.get(id)?.write(data);
     });
-    const unExit = await listen<{ id: number }>("terminal://exit", (event) => {
-      const { id } = event.payload;
-      const entry = buffers.get(id) ?? { data: "", exited: false };
-      entry.exited = true;
-      buffers.set(id, entry);
-      useTerminals.setState((state) => ({
-        tabs: state.tabs.map((tab) => (tab.ptyId === id ? { ...tab, exited: true } : tab)),
-      }));
-      sinks.get(id)?.exit();
-    });
+    const unExit = await listen<{ id: number; code?: number; message?: string }>(
+      "terminal://exit",
+      (event) => {
+        const { id, code, message } = event.payload;
+        const exitInfo: TerminalExitInfo = { code, message };
+        const entry = buffers.get(id) ?? { data: "", exited: false };
+        entry.exited = true;
+        entry.exitInfo = exitInfo;
+        buffers.set(id, entry);
+        useTerminals.setState((state) => ({
+          tabs: state.tabs.map((tab) =>
+            tab.ptyId === id
+              ? {
+                  ...tab,
+                  exited: true,
+                  exitCode: code ?? tab.exitCode,
+                  sshMessage: message ?? tab.sshMessage,
+                  sshState:
+                    tab.kind === "ssh" && tab.sshState !== "error" ? "closed" : tab.sshState,
+                }
+              : tab,
+          ),
+        }));
+        sinks.get(id)?.exit(exitInfo);
+      },
+    );
     // Listeners live for the lifetime of the window; no teardown needed.
     void unOut;
     void unExit;
@@ -122,7 +172,7 @@ export function attachTerminalSink(id: number, sink: TerminalSink): () => void {
   const buffered = buffers.get(id);
   if (buffered) {
     if (buffered.data) sink.write(buffered.data);
-    if (buffered.exited) sink.exit();
+    if (buffered.exited) sink.exit(buffered.exitInfo);
   }
   return () => {
     if (sinks.get(id) === sink) sinks.delete(id);
@@ -157,6 +207,26 @@ interface TerminalState {
   setHeight: (height: number) => void;
   setSize: (ptyId: number, cols: number, rows: number) => void;
   writeInput: (ptyId: number, data: string) => void;
+  /** Add a tab for an externally managed session (SSH terminal) and focus it. */
+  openSshTab: (input: {
+    sessionId: number;
+    hostId: string;
+    hostName: string;
+    address: string;
+    username: string;
+  }) => string;
+  /** Update SSH metadata on the tab currently bound to `sessionId`. */
+  updateSshTab: (
+    sessionId: number,
+    patch: Partial<
+      Pick<
+        TerminalTab,
+        "sshState" | "sshMessage" | "exitCode" | "exited" | "title" | "hostId" | "hostName"
+      >
+    >,
+  ) => void;
+  /** Replace the session id of an SSH tab after reconnecting. */
+  rebindSession: (tabId: string, sessionId: number | null) => void;
 }
 
 export const useTerminals = create<TerminalState>((set, get) => {
@@ -270,6 +340,11 @@ export const useTerminals = create<TerminalState>((set, get) => {
     async restartTab(tabId) {
       const tab = get().tabs.find((item) => item.id === tabId);
       if (!tab) return;
+      const transport = transportForTab(tab);
+      if (transport?.restart) {
+        await transport.restart(tab);
+        return;
+      }
       if (tab.ptyId !== null) {
         const old = tab.ptyId;
         forgetSession(old);
@@ -300,7 +375,9 @@ export const useTerminals = create<TerminalState>((set, get) => {
       });
       if (closing.ptyId !== null) {
         forgetSession(closing.ptyId);
-        void terminalClose(closing.ptyId).catch(() => {});
+        const transport = transportForTab(closing);
+        if (transport) void transport.close(closing.ptyId).catch(() => {});
+        else void terminalClose(closing.ptyId).catch(() => {});
       }
     },
 
@@ -308,7 +385,9 @@ export const useTerminals = create<TerminalState>((set, get) => {
       for (const tab of get().tabs) {
         if (tab.ptyId !== null) {
           forgetSession(tab.ptyId);
-          void terminalClose(tab.ptyId).catch(() => {});
+          const transport = transportForTab(tab);
+          if (transport) void transport.close(tab.ptyId).catch(() => {});
+          else void terminalClose(tab.ptyId).catch(() => {});
         }
       }
       set({ tabs: [], activeId: null, visible: false });
@@ -341,11 +420,61 @@ export const useTerminals = create<TerminalState>((set, get) => {
           item.id === tab.id ? { ...item, cols: c, rows: r } : item,
         ),
       }));
-      void terminalResize(ptyId, c, r).catch(() => {});
+      const transport = transportForTab(tab);
+      if (transport) transport.resize(ptyId, c, r);
+      else void terminalResize(ptyId, c, r).catch(() => {});
     },
 
     writeInput(ptyId, data) {
+      const tab = get().tabs.find((item) => item.ptyId === ptyId);
+      const transport = transportForTab(tab);
+      if (transport) {
+        transport.write(ptyId, data);
+        return;
+      }
       void terminalWrite(ptyId, data).catch(() => {});
+    },
+
+    openSshTab(input) {
+      const id = newTabId();
+      const tab: TerminalTab = {
+        id,
+        title: input.hostName,
+        cwd: `${input.username}@${input.address}`,
+        ptyId: input.sessionId,
+        exited: false,
+        cols: 100,
+        rows: 28,
+        error: null,
+        kind: "ssh",
+        hostId: input.hostId,
+        hostName: input.hostName,
+        address: input.address,
+        username: input.username,
+        sshState: "connected",
+      };
+      set((state) => ({
+        tabs: [...state.tabs, tab],
+        activeId: id,
+        visible: true,
+      }));
+      return id;
+    },
+
+    updateSshTab(sessionId, patch) {
+      set((state) => ({
+        tabs: state.tabs.map((tab) =>
+          tab.ptyId === sessionId ? { ...tab, ...patch } : tab,
+        ),
+      }));
+    },
+
+    rebindSession(tabId, sessionId) {
+      set((state) => ({
+        tabs: state.tabs.map((tab) =>
+          tab.id === tabId ? { ...tab, ptyId: sessionId } : tab,
+        ),
+      }));
     },
   };
 });
