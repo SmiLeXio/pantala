@@ -26,6 +26,7 @@ import { gitDiff, gitFilePair, type GitFilePair } from "../../lib/tauri";
 import { useResolvedDark } from "../../lib/theme";
 import { baseName, dirName, useGit, type GitDiffTarget } from "../../stores/git";
 import { useWorkspace } from "../../stores/workspace";
+import { ConflictMergeView } from "./ConflictMergeView";
 import { DiffCodeMirror, diffLineSets } from "./EditableDiff";
 
 const MODE_LABEL: Record<string, string> = {
@@ -523,7 +524,13 @@ export function DiffView({ embedded = false, targetOverride, onClose, showOpenEd
         )}
         {!loading && !error && loaded && (
           <>
-            {loaded.parsed.binary ? (
+            {target.mode === "conflict" && !editingNow ? (
+              <ConflictMergeView
+                target={target}
+                initialText={loaded.pair.new}
+                binary={loaded.parsed.binary}
+              />
+            ) : loaded.parsed.binary ? (
               <div className="p-4 text-[13px] text-muted">二进制文件，无法显示文本差异。</div>
             ) : editingNow ? (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

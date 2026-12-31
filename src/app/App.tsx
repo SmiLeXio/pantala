@@ -241,6 +241,7 @@ export default function App() {
     return tab ? `${tab.dirty ? "● " : ""}${tab.name} — Pantala` : "Pantala";
   });
   const hasTerminalTabs = useTerminals((s) => s.tabs.length > 0);
+  const gitOutputOpen = useGit((s) => s.outputOpen);
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
@@ -528,7 +529,7 @@ export default function App() {
                   </Suspense>
                 </div>
               )}
-              {hasTerminalTabs && (
+              {(hasTerminalTabs || gitOutputOpen) && (
                 <Suspense fallback={null}>
                   <TerminalDock />
                 </Suspense>

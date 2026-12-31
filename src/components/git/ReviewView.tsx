@@ -154,9 +154,7 @@ export function ReviewView() {
         <span className="shrink-0 rounded bg-panel-2 px-1.5 py-0.5 text-[10px] text-muted">
           {files.length} 个修改文件
         </span>
-        <span className="min-w-0 flex-1 truncate text-[11px] text-muted/80">
-          逐块挑选要保留的 AI 修改：暂存、丢弃，或打开编辑器继续修改
-        </span>
+        <span className="min-w-0 flex-1" />
         <button
           type="button"
           aria-label="关闭审阅模式"
@@ -166,6 +164,19 @@ export function ReviewView() {
         >
           <UiIcon icon={Cancel01Icon} size={16} strokeWidth={1.7} />
         </button>
+      </div>
+      <div
+        data-testid="review-hint"
+        className="flex h-7 shrink-0 items-center gap-2 border-b border-line bg-panel-2/40 px-3 text-[11px] text-muted"
+      >
+        <span className="min-w-0 truncate">
+          逐块挑选要保留的 AI 修改：暂存、丢弃，或打开编辑器继续修改
+        </span>
+        {status && status.conflicted.length > 0 && (
+          <span className="ml-auto flex shrink-0 items-center gap-1 rounded bg-red-500/15 px-1.5 py-0.5 text-[10.5px] font-medium text-red-300">
+            冲突 {status.conflicted.length} 个文件 · 右侧可按冲突块选择保留当前分支或传入版本
+          </span>
+        )}
       </div>
 
       <div className="flex min-h-0 flex-1">

@@ -182,6 +182,8 @@ interface GitState {
   fetch: (repo: string) => Promise<boolean>;
   pull: (repo: string, strategy?: string) => Promise<GitPullResult | null>;
   push: (repo: string) => Promise<boolean>;
+  /** Write worktree text produced by block-level conflict resolution (keeps encoding / EOL). */
+  applyConflictText: (target: GitDiffTarget, text: string) => Promise<boolean>;
   resolveConflict: (repo: string, path: string, choice: ConflictChoice) => Promise<boolean>;
   operationAction: (repo: string, action: "continue" | "skip" | "abort") => Promise<boolean>;
   abortOperation: (repo: string) => Promise<boolean>;
@@ -975,6 +977,28 @@ export const useGit = create<GitState>((set, get) => {
 
     async abortOperation(repo) {
       return get().operationAction(repo, "abort");
+    },
+
+    async applyConflictText(target, text) {
+      set({ busy: "解决冲突" });
+      try {
+        const info = await readFile(target.absPath);
+        await writeFileAtomic(target.absPath, text, info.encoding, info.eol);
+        await refreshRepo(target.repo);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
+        const tabTarget = normPath(target.absPath);
+        for (const tab of useWorkspace.getState().tabs) {
+          if (normPath(tab.path) === tabTarget) {
+            void useWorkspace.getState().syncTabFromDisk(tab.id, tab.path);
+          }
+        }
+        return true;
+      } catch (err) {
+        notifyFailure("保存冲突解决结果", err, undefined, { repo: target.repo });
+        return false;
+      } finally {
+        set({ busy: null });
+      }
     },
 
     async resolveConflict(repo, path, choice) {
