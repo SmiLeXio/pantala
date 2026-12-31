@@ -5,6 +5,7 @@ import {
   Folder01Icon,
   GitBranchIcon,
   Search01Icon,
+  ServerStackIcon,
   Settings01Icon,
 } from "@hugeicons/core-free-icons";
 
@@ -28,8 +29,21 @@ function openSidebarMode(mode: SidebarMode) {
   if (mode === "search") useSearch.getState().requestFocus();
 }
 
+function openRemoteSidebar() {
+  const ws = useWorkspace.getState();
+  if (!ws.settings.modules.remote) return;
+  const git = useGit.getState();
+  if (ws.sidebarVisible && git.sidebarMode === "remote") {
+    ws.toggleSidebar();
+    return;
+  }
+  if (!ws.sidebarVisible) ws.toggleSidebar();
+  if (git.sidebarMode !== "remote") git.setSidebarMode("remote");
+}
+
 async function openDbSidebar() {
   const ws = useWorkspace.getState();
+  if (!ws.settings.modules.database) return;
   const git = useGit.getState();
   if (ws.sidebarVisible && git.sidebarMode === "db") {
     ws.toggleSidebar();
@@ -97,24 +111,24 @@ function RailButton({
 /** Slim border rail that hosts the primary view switches and window-level actions. */
 export function ActivityRail() {
   const sidebarVisible = useWorkspace((s) => s.sidebarVisible);
+  const modules = useWorkspace((s) => s.settings.modules);
   const sidebarMode = useGit((s) => s.sidebarMode);
   const sidebarOpen = sidebarVisible;
   const terminalVisible = useTerminals((s) => s.visible);
 
-  const railActive =
-    sidebarOpen &&
-    (sidebarMode === "explorer" ||
-      sidebarMode === "search" ||
-      sidebarMode === "git" ||
-      sidebarMode === "db")
-      ? sidebarMode
-      : null;
+  const modeVisible =
+    sidebarMode === "explorer" ||
+    sidebarMode === "search" ||
+    (sidebarMode === "git" && modules.git) ||
+    (sidebarMode === "db" && modules.database) ||
+    (sidebarMode === "remote" && modules.remote);
+  const railActive = sidebarOpen && modeVisible ? sidebarMode : null;
   const { stripRef, setItemRef, indicator } = useSlidingIndicator(railActive);
 
   const repos = useGit((s) => s.repos);
   const activeRepo = useGit((s) => s.activeRepo);
   const repo = activeRepo ? repos[activeRepo] : Object.values(repos)[0];
-  const changeCount = repo
+  const changeCount = modules.git && repo
     ? new Set([
         ...repo.staged.map((c) => c.path),
         ...repo.unstaged.map((c) => c.path),
@@ -165,45 +179,65 @@ export function ActivityRail() {
         >
           <UiIcon icon={Search01Icon} size={19} strokeWidth={1.6} />
         </RailButton>
-        <RailButton
-          label="源代码管理"
-          title="源代码管理 (Ctrl+Shift+G)"
-          active={sidebarOpen && sidebarMode === "git"}
-          indicatorDriven
-          buttonRef={setItemRef("git")}
-          onClick={() => openSidebarMode("git")}
-          badge={changeCount}
-        >
-          <UiIcon icon={GitBranchIcon} size={19} strokeWidth={1.6} />
-        </RailButton>
-        <div
-          aria-hidden
-          data-testid="activity-rail-divider"
-          className="my-0.5 h-px w-3 shrink-0 bg-line"
-        />
-        <RailButton
-          label="数据库"
-          title="数据库"
-          active={sidebarOpen && sidebarMode === "db"}
-          indicatorDriven
-          buttonRef={setItemRef("db")}
-          onClick={() => void openDbSidebar()}
-        >
-          <UiIcon icon={Database01Icon} size={19} strokeWidth={1.6} />
-        </RailButton>
+        {modules.git && (
+          <RailButton
+            label="源代码管理"
+            title="源代码管理 (Ctrl+Shift+G)"
+            active={sidebarOpen && sidebarMode === "git"}
+            indicatorDriven
+            buttonRef={setItemRef("git")}
+            onClick={() => openSidebarMode("git")}
+            badge={changeCount}
+          >
+            <UiIcon icon={GitBranchIcon} size={19} strokeWidth={1.6} />
+          </RailButton>
+        )}
+        {(modules.database || modules.remote) && (
+          <div
+            aria-hidden
+            data-testid="activity-rail-divider"
+            className="my-0.5 h-px w-3 shrink-0 bg-line"
+          />
+        )}
+        {modules.database && (
+          <RailButton
+            label="数据库"
+            title="数据库"
+            active={sidebarOpen && sidebarMode === "db"}
+            indicatorDriven
+            buttonRef={setItemRef("db")}
+            onClick={() => void openDbSidebar()}
+          >
+            <UiIcon icon={Database01Icon} size={19} strokeWidth={1.6} />
+          </RailButton>
+        )}
+        {modules.remote && (
+          <RailButton
+            label="远程"
+            title="SSH 远程（主机 / SFTP / 脚本）"
+            active={sidebarOpen && sidebarMode === "remote"}
+            indicatorDriven
+            buttonRef={setItemRef("remote")}
+            onClick={() => openRemoteSidebar()}
+          >
+            <UiIcon icon={ServerStackIcon} size={19} strokeWidth={1.6} />
+          </RailButton>
+        )}
       </div>
 
       <div className="flex-1" />
 
       <div className="flex flex-col items-center gap-1">
-        <RailButton
-          label="终端"
-          title="嵌入式终端 (Ctrl+`)"
-          active={terminalVisible}
-          onClick={() => void useWorkspace.getState().openTerminalHere()}
-        >
-          <UiIcon icon={ComputerTerminal01Icon} size={19} strokeWidth={1.6} />
-        </RailButton>
+        {modules.terminal && (
+          <RailButton
+            label="终端"
+            title="嵌入式终端 (Ctrl+`)"
+            active={terminalVisible}
+            onClick={() => void useWorkspace.getState().openTerminalHere()}
+          >
+            <UiIcon icon={ComputerTerminal01Icon} size={19} strokeWidth={1.6} />
+          </RailButton>
+        )}
         <RailButton
           label="设置"
           title="设置 (Ctrl+,)"

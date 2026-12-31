@@ -50,7 +50,7 @@ import { useWorkspace } from "./workspace";
 import { perfStat } from "../lib/perf";
 import { notify, type NotifyAction } from "../lib/notify";
 
-export type SidebarMode = "explorer" | "git" | "search" | "db";
+export type SidebarMode = "explorer" | "git" | "search" | "db" | "remote";
 export type GitView = "changes" | "history";
 /** Which slice of uncommitted changes the Git panel shows / reviews. */
 export type ReviewScope = "all" | "staged" | "unstaged";
@@ -192,6 +192,8 @@ interface GitState {
   setOutputActive: (active: boolean) => void;
   loadOutput: () => Promise<void>;
   clearOutput: () => Promise<void>;
+  /** Reset Git state and overlays when the Git module is turned off. */
+  shutdown: () => void;
 }
 
 /** Normalise paths for prefix comparison (Windows case-insensitive). */
@@ -490,6 +492,7 @@ export const useGit = create<GitState>((set, get) => {
     operation: null,
 
     async discover(rootPaths) {
+      if (!useWorkspace.getState().settings.modules.git) return;
       const pairs: [string, string][] = [];
       await Promise.all(
         rootPaths.map(async (root) => {
@@ -1081,8 +1084,40 @@ export const useGit = create<GitState>((set, get) => {
     },
 
     openOutput(focusId) {
+      if (!useWorkspace.getState().settings.modules.terminal) {
+        notify.info("终端模块已关闭，无法打开 Git 输出", {
+          description: "Git 输出与终端共用底部面板，可在设置 → 模块中开启终端模块",
+          key: "git-output-terminal-off",
+        });
+        return;
+      }
       set({ outputOpen: true, outputActive: true, outputFocusId: focusId ?? null });
       useTerminals.getState().setVisible(true);
+    },
+
+    shutdown() {
+      set((s) => ({
+        repos: {},
+        rootRepos: {},
+        activeRepo: null,
+        sidebarMode: s.sidebarMode === "git" ? "explorer" : s.sidebarMode,
+        branchPanelOpen: false,
+        diffView: null,
+        reviewOpen: false,
+        reviewRepo: null,
+        commitDetail: null,
+        logs: {},
+        branches: [],
+        branchesRepo: null,
+        worktrees: [],
+        worktreesRepo: null,
+        busy: null,
+        outputEntries: [],
+        outputOpen: false,
+        outputActive: false,
+        outputFocusId: null,
+        operation: null,
+      }));
     },
 
     closeOutput() {

@@ -41,6 +41,7 @@ export function ConflictBanner({ paneId }: { paneId: PaneId }) {
   const repos = useGit((s) => s.repos);
   const resolveConflict = useGit((s) => s.resolveConflict);
   const busy = useGit((s) => s.busy);
+  const gitEnabled = useWorkspace((s) => s.settings.modules.git);
   const [index, setIndex] = useState(0);
 
   const conflict = useMemo(() => {
@@ -63,7 +64,7 @@ export function ConflictBanner({ paneId }: { paneId: PaneId }) {
     setIndex(0);
   }, [tab?.path]);
 
-  if (!tab || (!conflict && markers.length === 0)) return null;
+  if (!gitEnabled || !tab || (!conflict && markers.length === 0)) return null;
 
   const currentIndex = markers.length > 0 ? Math.min(index, markers.length - 1) : 0;
   const step = (dir: 1 | -1) => {

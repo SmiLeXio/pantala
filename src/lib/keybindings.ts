@@ -9,6 +9,7 @@
  */
 
 import type { KeybindingsMap } from "./settings";
+import { notify } from "./notify";
 import { useGit } from "../stores/git";
 import { useSearch } from "../stores/search";
 import { useWorkspace } from "../stores/workspace";
@@ -325,6 +326,13 @@ export function runKeybinding(commandId: string): boolean {
       useGit.getState().setSidebarMode("explorer");
       return true;
     case "view.scm":
+      if (!ws.settings.modules.git) {
+        notify.info("Git 模块已关闭", {
+          description: "可在设置 → 模块中开启 Git 模块",
+          key: "git-module-off",
+        });
+        return true;
+      }
       if (!ws.sidebarVisible) ws.toggleSidebar();
       useGit.getState().setSidebarMode("git");
       useGit.getState().setGitView("changes");
@@ -375,6 +383,8 @@ export function handleGlobalKeyDown(e: KeyboardEvent): boolean {
   if (e.defaultPrevented || e.isComposing) return false;
   const target = e.target instanceof HTMLElement ? e.target : null;
   const ws = useWorkspace.getState();
+  // The onboarding wizard owns the keyboard until the editor is unlocked.
+  if (!ws.settingsLoaded || !ws.settings.onboarded) return false;
 
   const combo = comboFromEvent(e);
   if (!combo) return false;

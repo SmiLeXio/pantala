@@ -201,6 +201,8 @@ interface DbStore {
   ) => void;
   setActiveDbTab: (id: string) => void;
   closeDbTab: (id: string) => void;
+  /** Cancel running queries, disconnect every pool and clear tabs (database module disabled). */
+  shutdown: () => Promise<void>;
   returnToFiles: () => void;
   setSqlTabConnection: (tabId: string, connectionId: string) => void;
   setSqlTabSql: (tabId: string, sql: string) => void;
@@ -723,6 +725,31 @@ export const useDbStore = create<DbStore>((set, get) => ({
     if (tabs.length === 0) {
       useWorkspace.getState().setDbWorkspaceOpen(false);
     }
+  },
+
+  async shutdown() {
+    const state = get();
+    for (const tab of state.tabs) {
+      if (tab.kind === "sql" && tab.running && tab.queryId) {
+        void dbCancelQuery(tab.queryId).catch(() => {});
+      }
+    }
+    await Promise.all(
+      [...new Set(Object.values(state.sessions))].map((id) => dbDisconnect(id).catch(() => {})),
+    );
+    set({
+      sessions: {},
+      databases: {},
+      tables: {},
+      columns: {},
+      indexes: {},
+      expanded: {},
+      tabs: [],
+      activeTabId: null,
+    });
+    const ws = useWorkspace.getState();
+    ws.setDbStatus(null);
+    ws.setDbWorkspaceOpen(false);
   },
 
   returnToFiles() {

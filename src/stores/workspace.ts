@@ -123,6 +123,8 @@ interface WorkspaceState {
   cursor: { line: number; col: number };
   status: StatusMessage | null;
   settings: EditorSettings;
+  /** True once settings.json has been read (or failed to load) on startup. */
+  settingsLoaded: boolean;
   settingsPath: string | null;
   /** Category / item the settings dialog should open to (consumed by SettingsPanel). */
   settingsTarget: { category?: SettingsCategory; item?: string; seq: number } | null;
@@ -145,6 +147,10 @@ interface WorkspaceState {
   dbStatus: DbStatus | null;
 
   init: () => Promise<void>;
+  /** Restore the workspace session and background services after onboarding. */
+  startSession: () => Promise<void>;
+  /** Discover Git repositories for the current projects (no-op when Git module is off). */
+  discoverGit: () => Promise<void>;
   loadSettingsFromDisk: () => Promise<void>;
   writeSettingsFile: () => Promise<void>;
   applySettingsFromFile: (text: string) => Promise<boolean>;
@@ -250,6 +256,7 @@ function cloneCursor(c: CursorPos): CursorPos {
   return { anchor: c.anchor, head: c.head };
 }
 
+let workspaceBooted = false;
 let tabSeq = 0;
 function newTabId(): string {
   tabSeq += 1;
@@ -316,6 +323,7 @@ function scheduleGitRefresh(delay = 250): void {
   if (gitRefreshTimer) window.clearTimeout(gitRefreshTimer);
   gitRefreshTimer = window.setTimeout(() => {
     gitRefreshTimer = undefined;
+    if (!useWorkspace.getState().settings.modules.git) return;
     if (Object.keys(useGit.getState().repos).length > 0) void useGit.getState().refresh();
   }, delay);
 }
@@ -363,12 +371,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     opts: { persist?: boolean; refreshGit?: boolean } = {},
   ) => {
     const state = get();
+    const gitEnabled = state.settings.modules.git;
     const nextRoot = path
       ? (state.roots.find((r) => normProjectPath(r.path) === normProjectPath(path)) ?? null)
       : null;
     const nextPath = nextRoot?.path ?? null;
     if (state.activeRootPath === nextPath) {
-      if (nextRoot) {
+      if (nextRoot && gitEnabled) {
         const git = useGit.getState();
         const repo = repoForRoot(nextRoot);
         if (repo) {
@@ -386,14 +395,16 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     if (nextRoot) {
       if (state.children[nextRoot.path] === undefined) void get().loadDir(nextRoot.path);
       else if (opts.refreshGit) void get().refreshDir(nextRoot.path, true);
-      const git = useGit.getState();
-      const repo = repoForRoot(nextRoot);
-      if (repo) {
-        if (git.activeRepo !== repo) git.setActiveRepo(repo);
-        if (opts.refreshGit) void git.refresh(repo);
-      } else if (Object.keys(git.repos).length > 0) {
-        // The active project is not a Git repository; stop showing another project's repo.
-        git.setActiveRepo(null);
+      if (gitEnabled) {
+        const git = useGit.getState();
+        const repo = repoForRoot(nextRoot);
+        if (repo) {
+          if (git.activeRepo !== repo) git.setActiveRepo(repo);
+          if (opts.refreshGit) void git.refresh(repo);
+        } else if (Object.keys(git.repos).length > 0) {
+          // The active project is not a Git repository; stop showing another project's repo.
+          git.setActiveRepo(null);
+        }
       }
     }
     if (opts.persist) get().persist();
@@ -406,6 +417,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
   };
 
   const syncActiveRepoAfterDiscover = () => {
+    if (!get().settings.modules.git) return;
     const activeRoot = activeRootOf(get().roots, get().activeRootPath);
     if (!activeRoot) return;
     const git = useGit.getState();
@@ -429,7 +441,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       dbWorkspaceOpen: false,
     });
     get().persist();
-    void useGit.getState().refreshForPath(tab.path);
+    if (get().settings.modules.git) void useGit.getState().refreshForPath(tab.path);
   };
 
   const scheduleAutoSave = (tabId: string) => {
@@ -460,6 +472,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     cursor: { line: 1, col: 1 },
     status: null,
     settings: DEFAULT_SETTINGS,
+    settingsLoaded: false,
     settingsPath: null,
     settingsTarget: null,
     reloadToken: 0,
@@ -484,11 +497,25 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       perfMark("init-start");
       await get().loadSettingsFromDisk();
       perfMark("settings-loaded");
+      // First-run (or upgraded) installs show the onboarding wizard before any
+      // workspace state, session restore or background service is initialized.
+      if (!get().settings.onboarded) return;
+      await get().startSession();
+    },
+
+    async startSession() {
+      if (workspaceBooted) return;
+      workspaceBooted = true;
       await get().restoreSession();
       perfMark("session-restored");
+      await get().discoverGit();
+      perfMark("init-done");
+    },
+
+    async discoverGit() {
+      if (!get().settings.modules.git) return;
       await useGit.getState().discover(get().roots.map((r) => r.path));
       syncActiveRepoAfterDiscover();
-      perfMark("init-done");
     },
 
     async loadSettingsFromDisk() {
@@ -512,7 +539,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           const raw = JSON.parse(text) as unknown;
           const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
           if (data.settingsVersion === SETTINGS_VERSION) {
-            set({ settings: parseSettings(data) });
+            const settings = parseSettings(data);
+            set({ settings });
+            // Older v2 files predate modules / onboarded: fill them in on disk while
+            // preserving every existing user setting.
+            if (!data.modules || typeof data.onboarded !== "boolean") {
+              void writeFileAtomic(path, serializeSettings(settings), "utf-8", "\n").catch(() => {});
+            }
           } else {
             // Older versions hid dotfiles and gitignored entries by default, which
             // made the explorer look incomplete. Migrate existing installs once.
@@ -531,6 +564,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       } catch {
         // Config dir unavailable: stay on defaults merged with legacy options.
         set({ settings: parseSettings({ ...DEFAULT_SETTINGS, ...loadLegacySettings() }) });
+      } finally {
+        set({ settingsLoaded: true });
       }
     },
 
@@ -647,6 +682,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
     async openTerminalHere() {
       const state = get();
+      if (!state.settings.modules.terminal) {
+        notify.info("终端模块已关闭", {
+          description: "可在设置 → 模块中开启终端模块",
+          key: "terminal-module-off",
+        });
+        return;
+      }
       const tab = state.tabs.find((t) => t.id === state.activeTabId);
       const activeRoot = activeRootOf(state.roots, state.activeRootPath);
       const target = activeRoot?.path ?? tab?.path ?? state.roots[0]?.path;
@@ -856,8 +898,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       }
       if (readable.length > 0) activateRoot(readable[0].path);
       get().persist();
-      await useGit.getState().discover(get().roots.map((r) => r.path));
-      syncActiveRepoAfterDiscover();
+      await get().discoverGit();
     },
 
     removeRoot: async (path) => {
@@ -887,8 +928,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       });
       await get().syncWatchers();
       get().persist();
-      await useGit.getState().discover(get().roots.map((r) => r.path));
-      syncActiveRepoAfterDiscover();
+      await get().discoverGit();
     },
 
     setActiveProject(path) {
@@ -1111,7 +1151,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
         } else if (createdId) {
           followFileRoot(path);
           get().persist();
-          void useGit.getState().refreshForPath(path);
+          if (get().settings.modules.git) void useGit.getState().refreshForPath(path);
           perfStat("file-open", performance.now() - startedAt);
         }
       } catch (err) {
@@ -1438,7 +1478,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
           get().setStatus({ kind: "info", text: `已保存 ${tab.name}` });
         }
         get().persist();
-        void useGit.getState().refreshForPath(tab.path);
+        if (get().settings.modules.git) void useGit.getState().refreshForPath(tab.path);
         return { ok: true };
       } catch (err) {
         const description = formatError(err);
@@ -1465,7 +1505,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
 
     updateSettings: async (patch) => {
       const prev = get().settings;
-      const settings = parseSettings({ ...prev, ...patch });
+      const merged = {
+        ...prev,
+        ...patch,
+        modules: patch.modules ? { ...prev.modules, ...patch.modules } : prev.modules,
+      };
+      const settings = parseSettings(merged);
       set({ settings });
       if (settingsWriteTimer) window.clearTimeout(settingsWriteTimer);
       settingsWriteTimer = window.setTimeout(() => {

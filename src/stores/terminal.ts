@@ -150,6 +150,8 @@ interface TerminalState {
   newTab: (cwd: string) => Promise<void>;
   restartTab: (tabId: string) => Promise<void>;
   closeTab: (tabId: string) => Promise<void>;
+  /** Close every terminal tab and release its PTY session (module disabled). */
+  closeAll: () => void;
   setActive: (tabId: string) => void;
   setVisible: (visible: boolean) => void;
   setHeight: (height: number) => void;
@@ -300,6 +302,16 @@ export const useTerminals = create<TerminalState>((set, get) => {
         forgetSession(closing.ptyId);
         void terminalClose(closing.ptyId).catch(() => {});
       }
+    },
+
+    closeAll() {
+      for (const tab of get().tabs) {
+        if (tab.ptyId !== null) {
+          forgetSession(tab.ptyId);
+          void terminalClose(tab.ptyId).catch(() => {});
+        }
+      }
+      set({ tabs: [], activeId: null, visible: false });
     },
 
     setActive(tabId) {

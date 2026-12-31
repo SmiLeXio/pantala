@@ -25,6 +25,7 @@ export function StatusBar() {
   const status = useWorkspace((s) => s.status);
   const dbWorkspaceOpen = useWorkspace((s) => s.dbWorkspaceOpen);
   const dbStatus = useWorkspace((s) => s.dbStatus);
+  const gitEnabled = useWorkspace((s) => s.settings.modules.git);
 
   const repos = useGit((s) => s.repos);
   const rootRepos = useGit((s) => s.rootRepos);
@@ -48,7 +49,7 @@ export function StatusBar() {
       : (repoForPath(repos, tab?.path) ??
         (activeRepo && repos[activeRepo] ? activeRepo : Object.keys(repos)[0] ?? null)));
   const repo = repoKey ? repos[repoKey] : null;
-  const changeCount = repo
+  const changeCount = gitEnabled && repo
     ? new Set([
         ...repo.staged.map((c) => c.path),
         ...repo.unstaged.map((c) => c.path),
@@ -127,7 +128,7 @@ export function StatusBar() {
       data-mode="file"
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
-        {repo && (
+        {gitEnabled && repo && (
           <div className="flex shrink-0 items-center gap-1.5">
             <div className="flex items-center gap-1">
               <button
@@ -234,7 +235,7 @@ export function StatusBar() {
       </div>
     </footer>
     <BranchCopyMenu
-      anchor={copyMenu}
+      anchor={gitEnabled ? copyMenu : null}
       branchName={repo?.branch ?? ""}
       worktreeName={worktreeName}
       onClose={closeCopyMenu}

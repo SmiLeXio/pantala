@@ -67,6 +67,13 @@ export async function runPackageScript(
   packageManager: PackageManager | null,
 ): Promise<void> {
   const ws = useWorkspace.getState();
+  if (!ws.settings.modules.terminal) {
+    notify.info("终端模块已关闭", {
+      description: "运行 package.json 脚本需要内嵌终端，可在设置 → 模块中开启终端模块",
+      key: "script-run-terminal-off",
+    });
+    return;
+  }
   const root = rootForPath(ws.roots, path);
   if (!root) {
     notify.error("无法运行脚本", {

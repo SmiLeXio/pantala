@@ -12,7 +12,13 @@ import {
 
 import { KeybindingsPage } from "./KeybindingsPage";
 import { UiIcon } from "./icons";
-import type { EditorSettings, KeybindingsMap, SettingsCategory } from "../lib/settings";
+import {
+  MODULE_LABELS,
+  type EditorSettings,
+  type KeybindingsMap,
+  type ModuleKey,
+  type SettingsCategory,
+} from "../lib/settings";
 import {
   SETTINGS_GROUPS,
   SETTINGS_SCHEMA,
@@ -44,6 +50,7 @@ import {
   type ReleaseInfo,
   type UpdateDownloadProgress,
 } from "../lib/updates";
+import { useTerminals } from "../stores/terminal";
 import { useWorkspace } from "../stores/workspace";
 
 type UpdateState =
@@ -841,6 +848,11 @@ export function SettingsPanel() {
   const [query, setQuery] = useState("");
   const [resultIndex, setResultIndex] = useState(0);
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
+  const [pendingDisable, setPendingDisable] = useState<{
+    key: string;
+    label: string;
+    message: string;
+  } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
@@ -927,11 +939,69 @@ export function SettingsPanel() {
     return next.id;
   };
 
+  /** Apply a module switch; returns false when a confirmation dialog is pending. */
+  const handleModuleChange = async (def: SettingDef, next: boolean): Promise<boolean> => {
+    const moduleKey = def.key.split(".")[1] as ModuleKey;
+    const label = MODULE_LABELS[moduleKey] ?? def.label;
+    const st = useWorkspace.getState();
+    if (next) {
+      await st.updateSettings(settingPatch(st.settings, def.key, true));
+      notify.success(`已开启${label}模块，可在左侧栏进入`);
+      return true;
+    }
+    let message: string | null = null;
+    if (moduleKey === "terminal") {
+      const count = useTerminals.getState().tabs.length;
+      if (count > 0) message = `关闭终端模块会关闭 ${count} 个终端会话`;
+    } else if (moduleKey === "database") {
+      const { useDbStore } = await import("../stores/db");
+      const count = useDbStore.getState().tabs.length;
+      if (count > 0) message = `关闭数据库模块会关闭 ${count} 个数据库标签并断开连接`;
+    }
+    if (message) {
+      setPendingDisable({ key: def.key, label, message });
+      return false;
+    }
+    await st.updateSettings(settingPatch(st.settings, def.key, false));
+    notify.info(`已关闭${label}模块`);
+    return true;
+  };
+
+  const confirmDisable = async () => {
+    if (!pendingDisable) return;
+    const target = pendingDisable;
+    setPendingDisable(null);
+    const st = useWorkspace.getState();
+    await st.updateSettings(settingPatch(st.settings, target.key, false));
+    notify.info(`已关闭${target.label}模块`);
+  };
+
+  useEffect(() => {
+    if (!pendingDisable) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setPendingDisable(null);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [pendingDisable]);
+
   const updateDef = (def: SettingDef, value: unknown) => {
+    if (def.key.startsWith("modules.")) {
+      void handleModuleChange(def, Boolean(value));
+      return;
+    }
     void updateSettings(settingPatch(settings, def.key, value));
   };
 
   const resetDef = (def: SettingDef) => {
+    if (def.key.startsWith("modules.")) {
+      void handleModuleChange(def, Boolean(defaultValueFor(def.key)));
+      return;
+    }
     void updateSettings(settingPatch(settings, def.key, defaultValueFor(def.key)));
   };
 
@@ -952,6 +1022,17 @@ export function SettingsPanel() {
     if (category === "keybindings") {
       updateKeybindings({});
       notify.info("已恢复全部默认快捷键");
+      return;
+    }
+    if (category === "modules") {
+      void (async () => {
+        for (const def of categoryDefs) {
+          if (!isSettingModified(useWorkspace.getState().settings, def)) continue;
+          const ok = await handleModuleChange(def, Boolean(defaultValueFor(def.key)));
+          if (!ok) return; // waiting for the close confirmation dialog
+        }
+        notify.info("已恢复「模块」默认设置");
+      })();
       return;
     }
     let patch: Partial<EditorSettings> = {};
@@ -1183,8 +1264,27 @@ export function SettingsPanel() {
                 </div>
                 <div ref={mainRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 pb-4">
                   {category === "about" ? (
-                    <div className="rounded-xl border border-line bg-panel/50 p-3.5">
+                    <div className="space-y-3 rounded-xl border border-line bg-panel/50 p-3.5">
                       <UpdateSection />
+                      <div className="flex items-center justify-between gap-3 border-t border-line/60 pt-3">
+                        <div className="min-w-0">
+                          <div className="text-[12px] font-medium text-ink">重新运行首次设置向导</div>
+                          <div className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                            重新选择外观和功能模块；不会丢失现有设置和会话。
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="settings-rerun-onboarding"
+                          onClick={() => {
+                            close();
+                            void useWorkspace.getState().updateSettings({ onboarded: false });
+                          }}
+                          className="h-7 shrink-0 rounded-md border border-line/80 px-2.5 text-[11.5px] text-muted hover:bg-panel hover:text-ink"
+                        >
+                          重新运行首次设置向导
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     sections.map(([section, defs]) => (
@@ -1241,6 +1341,46 @@ export function SettingsPanel() {
           </div>
         </div>
       </div>
+      {pendingDisable && (
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-black/50 p-4"
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            setPendingDisable(null);
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="关闭模块"
+            data-testid="module-disable-confirm"
+            className="w-[390px] max-w-[92vw] rounded-xl border border-line bg-panel-2 p-4 shadow-2xl"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-[13px] font-semibold text-ink">关闭{pendingDisable.label}模块？</h3>
+            <p className="mt-1.5 text-[12px] leading-relaxed text-muted">{pendingDisable.message}</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                data-testid="module-disable-confirm-cancel"
+                onClick={() => setPendingDisable(null)}
+                className="h-7 rounded-md border border-line/80 px-3 text-[11.5px] text-muted hover:bg-panel hover:text-ink"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                autoFocus
+                data-testid="module-disable-confirm-ok"
+                onClick={() => void confirmDisable()}
+                className="h-7 rounded-md bg-red-500/85 px-3 text-[11.5px] font-medium text-white hover:bg-red-500"
+              >
+                关闭模块
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

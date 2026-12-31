@@ -15,10 +15,6 @@ import { ConflictBanner } from "../components/ConflictBanner";
 import { Editor } from "../components/editor/Editor";
 import { TabBar } from "../components/editor/TabBar";
 import { Sidebar } from "../components/explorer/Sidebar";
-import { BranchPanel } from "../components/git/BranchPanel";
-import { DiffView } from "../components/git/DiffView";
-import { GitSidebar } from "../components/git/GitSidebar";
-import { ReviewView } from "../components/git/ReviewView";
 import { PendingCloseDialog } from "../components/PendingCloseDialog";
 import { SearchPanel } from "../components/SearchPanel";
 import { StatusBar } from "../components/StatusBar";
@@ -62,6 +58,22 @@ const SettingsPanel = lazy(() =>
 );
 const PerfPanel = lazy(() =>
   import("../components/PerfPanel").then((m) => ({ default: m.PerfPanel })),
+);
+// First-run wizard and optional remote panel stay out of the startup bundle.
+const Onboarding = lazy(() => import("../components/Onboarding"));
+const RemotePanel = lazy(() => import("../components/RemotePanel"));
+// Git panels are lazy too, so turning the Git module off keeps their code unloaded.
+const GitSidebar = lazy(() =>
+  import("../components/git/GitSidebar").then((m) => ({ default: m.GitSidebar })),
+);
+const BranchPanel = lazy(() =>
+  import("../components/git/BranchPanel").then((m) => ({ default: m.BranchPanel })),
+);
+const DiffView = lazy(() =>
+  import("../components/git/DiffView").then((m) => ({ default: m.DiffView })),
+);
+const ReviewView = lazy(() =>
+  import("../components/git/ReviewView").then((m) => ({ default: m.ReviewView })),
 );
 
 interface FsChangePayload {
@@ -231,6 +243,9 @@ export default function App() {
   const dbWorkspaceOpen = useWorkspace((s) => s.dbWorkspaceOpen);
   const splitOpen = useWorkspace((s) => s.splitOpen);
   const sidebarMode = useGit((s) => s.sidebarMode);
+  const settingsLoaded = useWorkspace((s) => s.settingsLoaded);
+  const onboarded = useWorkspace((s) => s.settings.onboarded);
+  const modules = useWorkspace((s) => s.settings.modules);
   const theme = useWorkspace((s) => s.settings.theme);
   const dark = useResolvedDark(theme);
   const title = useWorkspace((s) => {
@@ -262,10 +277,76 @@ export default function App() {
     perfMark("ui-mounted");
     const raf = requestAnimationFrame(() => perfMark("first-frame"));
     void useWorkspace.getState().init();
-    void initTerminalEvents();
-    void initGitEvents();
     return () => cancelAnimationFrame(raf);
   }, []);
+
+  // Event bridges are initialized only for enabled modules, and lazily when a
+  // module is turned back on later.
+  useEffect(() => {
+    if (!settingsLoaded || !onboarded || !modules.terminal) return;
+    void initTerminalEvents();
+  }, [settingsLoaded, onboarded, modules.terminal]);
+
+  useEffect(() => {
+    if (!settingsLoaded || !onboarded || !modules.git) return;
+    void initGitEvents();
+  }, [settingsLoaded, onboarded, modules.git]);
+
+  // Clean up module resources when a module is turned off (settings, wizard or
+  // external settings.json edit). Disabled modules load no code: the database
+  // store is imported dynamically only on the true -> false transition.
+  const prevModulesRef = useRef({
+    git: modules.git,
+    terminal: modules.terminal,
+    database: modules.database,
+    remote: modules.remote,
+  });
+  useEffect(() => {
+    const prev = prevModulesRef.current;
+    prevModulesRef.current = {
+      git: modules.git,
+      terminal: modules.terminal,
+      database: modules.database,
+      remote: modules.remote,
+    };
+    if (!settingsLoaded) return;
+    const offGit = prev.git && !modules.git;
+    const offTerminal = prev.terminal && !modules.terminal;
+    const offDatabase = prev.database && !modules.database;
+    const offRemote = prev.remote && !modules.remote;
+    if (offTerminal) {
+      useTerminals.getState().closeAll();
+      useGit.getState().closeOutput();
+    }
+    if (offGit) {
+      useGit.getState().shutdown();
+    }
+    if (offDatabase) {
+      useWorkspace.getState().setDbWorkspaceOpen(false);
+      useWorkspace.getState().setDbStatus(null);
+      void import("../stores/db")
+        .then(({ useDbStore }) => {
+          // Re-enabled before the chunk finished loading: keep the new session.
+          if (!useWorkspace.getState().settings.modules.database) {
+            return useDbStore.getState().shutdown();
+          }
+        })
+        .catch(() => {});
+    }
+    if (offGit || offDatabase || offRemote) {
+      const git = useGit.getState();
+      if (
+        (git.sidebarMode === "git" && !modules.git) ||
+        (git.sidebarMode === "db" && !modules.database) ||
+        (git.sidebarMode === "remote" && !modules.remote)
+      ) {
+        git.setSidebarMode("explorer");
+      }
+    }
+    if (!prev.git && modules.git && onboarded) {
+      void useWorkspace.getState().discoverGit();
+    }
+  }, [settingsLoaded, onboarded, modules.git, modules.terminal, modules.database, modules.remote]);
 
   // Apply the resolved theme to the document chrome.
   useEffect(() => {
@@ -322,6 +403,38 @@ export default function App() {
     document.title = title;
   }, [title]);
 
+  if (!settingsLoaded) {
+    return (
+      <div
+        className="h-screen w-screen overflow-hidden border border-frame bg-bg"
+        data-testid="app-loading"
+      />
+    );
+  }
+
+  if (!onboarded) {
+    return (
+      <Suspense
+        fallback={
+          <div
+            className="h-screen w-screen overflow-hidden border border-frame bg-bg"
+            data-testid="onboarding-loading"
+          />
+        }
+      >
+        <Onboarding />
+      </Suspense>
+    );
+  }
+
+  const showDbWorkspace = modules.database && dbWorkspaceOpen;
+  const effectiveSidebarMode =
+    (sidebarMode === "git" && !modules.git) ||
+    (sidebarMode === "db" && !modules.database) ||
+    (sidebarMode === "remote" && !modules.remote)
+      ? "explorer"
+      : sidebarMode;
+
   return (
     <div className="flex h-screen flex-col overflow-hidden border border-frame bg-bg text-[13px] text-ink select-none">
       <div className="flex min-h-0 flex-1">
@@ -336,11 +449,19 @@ export default function App() {
                   style={{ width: shownSidebarWidth }}
                   data-testid="sidebar-card"
                 >
-                  {sidebarMode === "git" ? (
-                    <GitSidebar />
-                  ) : sidebarMode === "search" ? (
+                  {effectiveSidebarMode === "git" ? (
+                    <Suspense
+                      fallback={
+                        <div className="flex h-full items-center justify-center text-[12px] text-muted">
+                          正在加载源代码管理…
+                        </div>
+                      }
+                    >
+                      <GitSidebar />
+                    </Suspense>
+                  ) : effectiveSidebarMode === "search" ? (
                     <SearchPanel />
-                  ) : sidebarMode === "db" ? (
+                  ) : effectiveSidebarMode === "db" ? (
                     <Suspense
                       fallback={
                         <div className="flex h-full items-center justify-center text-[12px] text-muted">
@@ -349,6 +470,16 @@ export default function App() {
                       }
                     >
                       <DbSidebar />
+                    </Suspense>
+                  ) : effectiveSidebarMode === "remote" ? (
+                    <Suspense
+                      fallback={
+                        <div className="flex h-full items-center justify-center text-[12px] text-muted">
+                          正在加载远程面板…
+                        </div>
+                      }
+                    >
+                      <RemotePanel />
                     </Suspense>
                   ) : (
                     <Sidebar />
@@ -365,7 +496,7 @@ export default function App() {
             <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-line bg-panel">
               <div
                 className={
-                  dbWorkspaceOpen
+                  showDbWorkspace
                     ? "hidden"
                     : "relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
                 }
@@ -378,7 +509,7 @@ export default function App() {
                   </>
                 )}
               </div>
-              {dbWorkspaceOpen && (
+              {showDbWorkspace && (
                 <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
                   <Suspense
                     fallback={
@@ -391,13 +522,17 @@ export default function App() {
                   </Suspense>
                 </div>
               )}
-              {(hasTerminalTabs || gitOutputOpen) && (
+              {modules.terminal && (hasTerminalTabs || gitOutputOpen) && (
                 <Suspense fallback={null}>
                   <TerminalDock />
                 </Suspense>
               )}
-              <DiffView />
-              <ReviewView />
+              {modules.git && (
+                <Suspense fallback={null}>
+                  <DiffView />
+                  <ReviewView />
+                </Suspense>
+              )}
             </main>
           </div>
         </div>
@@ -426,7 +561,11 @@ export default function App() {
         {perfOpen && <PerfPanel onClose={() => useWorkspace.getState().setPerfOpen(false)} />}
       </Suspense>
       <PendingCloseDialog />
-      <BranchPanel />
+      {modules.git && (
+        <Suspense fallback={null}>
+          <BranchPanel />
+        </Suspense>
+      )}
       <WindowResizeHandles />
     </div>
   );

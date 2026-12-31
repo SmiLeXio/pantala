@@ -12,6 +12,7 @@ import {
   InformationCircleIcon,
   KeyboardIcon,
   PaintBoardIcon,
+  PuzzleIcon,
 } from "@hugeicons/core-free-icons";
 
 import {
@@ -21,6 +22,9 @@ import {
   type GitPullMode,
   type SettingsCategory,
   type ThemeMode,
+  MODULE_DESCRIPTIONS,
+  MODULE_LABELS,
+  type ModuleKey,
 } from "./settings";
 
 import type { IconSvgElement } from "../components/icons";
@@ -35,7 +39,9 @@ export type SettingControl =
   | "cursor"
   | "font";
 
-export type SettingKey = Exclude<keyof EditorSettings, "keybindings">;
+export type SettingKey =
+  | Exclude<keyof EditorSettings, "keybindings" | "onboarded" | "modules">
+  | `modules.${ModuleKey}`;
 
 export interface SettingOption {
   value: string;
@@ -100,6 +106,12 @@ export const SETTINGS_GROUPS: SettingsGroupDef[] = [
     label: "数据库",
     icon: Database01Icon,
     description: "SQL 编辑与数据浏览的安全与查询限制。",
+  },
+  {
+    id: "modules",
+    label: "模块",
+    icon: PuzzleIcon,
+    description: "按需开启功能模块；关闭后隐藏入口且不加载相关代码。",
   },
   {
     id: "keybindings",
@@ -335,6 +347,19 @@ export const SETTINGS_SCHEMA: SettingDef[] = [
     step: 1000,
     unit: "ms",
   },
+
+  // 模块
+  ...(["git", "terminal", "database", "remote"] as ModuleKey[]).map(
+    (module): SettingDef => ({
+      key: `modules.${module}`,
+      group: "modules",
+      section: "功能模块",
+      label: MODULE_LABELS[module],
+      description: MODULE_DESCRIPTIONS[module],
+      keywords: ["module", "模块", "开关", "启用", module, MODULE_LABELS[module]],
+      control: "toggle",
+    }),
+  ),
 ];
 
 /** Read a top-level or dotted-path setting value. */

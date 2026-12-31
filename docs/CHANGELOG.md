@@ -7,6 +7,15 @@
 - 命名记录：[docs/naming.md](docs/naming.md)
 - 发版流程：[docs/release.md](docs/release.md)
 
+## 模块化与首次设置向导（M20）
+
+- `settings.json` 新增 `modules: { git, terminal, database, remote }` 与 `onboarded`：默认 Git / 终端开启，数据库 / SSH 远程关闭，并兼容旧设置文件升级——保留全部已有设置，缺失字段按默认值补齐并写回，`onboarded` 为 false 时首次启动进入向导
+- 首次设置向导（`Onboarding.tsx`，懒加载）：全窗口自建标题栏（logo 与最小化 / 最大化 / 关闭按钮，无侧栏、无状态栏），Pantala 标题与副标题，外观三段控件（跟随系统 / 浅色 / 深色，选择即时整页预览），以及 Git / 终端 / 数据库 / SSH 远程（SFTP + 脚本）四行模块开关与说明；支持 Tab / Space 切换、Enter 继续，Esc 无法跳过；点击「继续」写入 `onboarded: true`、`modules` 与 `theme` 并立即持久化，随后才恢复会话；向导只写设置，不提前初始化任何模块后端
+- 设置新增「模块」分类（schema 生成四行开关）：开启模块后左侧入口立即出现并 toast 提示「已开启数据库模块，可在左侧栏进入」等；关闭时隐藏入口并清理资源——终端关闭全部 PTY 会话并隐藏底部面板，数据库取消运行中的查询、断开全部连接池并清空 SQL / 数据标签，Git 清理仓库状态、差异 / 审阅 / 分支面板与 Git 输出；存在活动终端或数据库标签时先弹出确认（如「关闭终端模块会关闭 N 个终端会话」）再执行；设置 → 更新与关于新增「重新运行首次设置向导」
+- 模块化入口与加载控制：ActivityRail 按 `modules` 条件渲染 Git / 数据库 / 远程 / 终端入口（新增「远程」入口），Sidebar 根据模块显示 Git 侧栏 / 数据库侧栏 / 懒加载的 `RemotePanel` 或回退资源管理器；关闭 Git 时隐藏状态栏分支信息、冲突横幅、差异 / 审阅 / 分支面板并跳过仓库发现与刷新；关闭终端时拦截 Ctrl+`（反引号）快捷键、命令面板终端命令与 `package.json` 脚本执行；命令面板按模块过滤命令并支持切换模块（活动会话模块引导到设置确认）
+- 懒加载与内存：设置面板、`Onboarding`、`RemotePanel`、数据库侧栏 / 工作区以及 Git 侧栏 / 分支面板 / 差异 / 审阅均保持独立懒加载 chunk（关闭对应模块时不加载），`index.html` 仅加载主包；数据库 store 仅在开启模块后点击入口 / 关闭清理时动态 import，启动时不加载任何数据库或远程 chunk，也不注册终端 / Git 事件监听
+- 验证：`pnpm exec tsc --noEmit` 与 `pnpm build` 通过；设置解析 / 旧设置升级 / 模块默认值 / 序列化往返与快捷键分发守卫（未加载设置、向导中、解绑与改键）脚本测试通过；`dist/index.html` 仅预加载主脚本，`Onboarding` / `RemotePanel` / `DbSidebar` / `DbWorkspace` / `SettingsPanel` 均为独立 chunk
+
 ## 设置界面重构与快捷键系统（M18）
 
 - 设置面板改为两栏布局（左分类导航 + 右内容），搜索框位于左侧栏顶部并在打开时自动聚焦（`Ctrl+,` 直接落入搜索）；搜索跨全部设置分类平铺展示结果、高亮命中词并显示当前值，↑↓ 选择、Enter 定位到对应分类并短暂高亮该行；记住上次停留的分类（`localStorage`），支持左 / 右方向键切换分类与 Esc / 遮罩关闭

@@ -9,7 +9,9 @@ import {
   settingPatch,
 } from "../lib/settingsSchema";
 import { repoForPath, useGit } from "../stores/git";
+import { MODULE_LABELS, type ModuleKey } from "../lib/settings";
 import { useSearch } from "../stores/search";
+import { useTerminals } from "../stores/terminal";
 import { useWorkspace } from "../stores/workspace";
 
 interface Command {
@@ -312,6 +314,37 @@ export function CommandPalette() {
             const st = s();
             const current = getSettingValue(st.settings, def.key);
             const next = !current;
+            if (def.key.startsWith("modules.")) {
+              const moduleKey = def.key.split(".")[1] as ModuleKey;
+              const label = MODULE_LABELS[moduleKey] ?? def.label;
+              // Modules with active sessions ask for confirmation in Settings → 模块.
+              if (!next && moduleKey === "terminal" && useTerminals.getState().tabs.length > 0) {
+                notify.info("终端模块正在使用中", {
+                  description: "关闭会结束终端会话，请在设置 → 模块中确认关闭",
+                });
+                st.openSettings({ category: "modules", item: def.key });
+                return;
+              }
+              if (!next && moduleKey === "database") {
+                void import("../stores/db").then(({ useDbStore }) => {
+                  if (useDbStore.getState().tabs.length > 0) {
+                    notify.info("数据库模块正在使用中", {
+                      description: "关闭会结束数据库标签并断开连接，请在设置 → 模块中确认关闭",
+                    });
+                    st.openSettings({ category: "modules", item: def.key });
+                  } else {
+                    void st.updateSettings(settingPatch(st.settings, def.key, next));
+                    notify.success(`已关闭${label}模块`);
+                  }
+                });
+                return;
+              }
+              void st.updateSettings(settingPatch(st.settings, def.key, next));
+              notify.success(
+                next ? `已开启${label}模块，可在左侧栏进入` : `已关闭${label}模块`,
+              );
+              return;
+            }
             void st.updateSettings(settingPatch(st.settings, def.key, next));
             notify.success(`${def.label}已${next ? "开启" : "关闭"}`);
           },
@@ -328,7 +361,12 @@ export function CommandPalette() {
         },
       });
     }
-    return list;
+    const modules = settings.modules;
+    return list.filter((cmd) => {
+      if (cmd.id === "terminal" && !modules.terminal) return false;
+      if (cmd.id.startsWith("git-") && !modules.git) return false;
+      return true;
+    });
   }, [settings, splitOpen, sidebarVisible, activeTabId]);
 
   const filtered = useMemo(() => {

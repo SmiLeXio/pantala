@@ -20,6 +20,39 @@ export const CURSOR_STYLES: readonly CursorStyle[] = [
 export type KeybindingOverride = string | null;
 export type KeybindingsMap = Record<string, KeybindingOverride>;
 
+/** Optional feature modules; disabled modules hide their entry points and load no code. */
+export type ModuleKey = "git" | "terminal" | "database" | "remote";
+
+export interface ModuleSettings {
+  git: boolean;
+  terminal: boolean;
+  database: boolean;
+  remote: boolean;
+}
+
+export const DEFAULT_MODULES: ModuleSettings = {
+  git: true,
+  terminal: true,
+  database: false,
+  remote: false,
+};
+
+export const MODULE_KEYS: readonly ModuleKey[] = ["git", "terminal", "database", "remote"];
+
+export const MODULE_LABELS: Record<ModuleKey, string> = {
+  git: "Git",
+  terminal: "终端",
+  database: "数据库",
+  remote: "SSH 远程",
+};
+
+export const MODULE_DESCRIPTIONS: Record<ModuleKey, string> = {
+  git: "源代码管理入口、Git 面板与状态栏分支信息",
+  terminal: "内嵌终端面板与底部 Git 输出",
+  database: "SQL 编辑、数据浏览与连接导入",
+  remote: "主机库、SFTP 文件传输与脚本",
+};
+
 export type SettingsCategory =
   | "appearance"
   | "editor"
@@ -27,6 +60,7 @@ export type SettingsCategory =
   | "git"
   | "terminal"
   | "database"
+  | "modules"
   | "keybindings"
   | "about";
 
@@ -60,6 +94,10 @@ export interface EditorSettings {
   terminalFontSize: number;
   /** Per-command overrides for the keybinding registry (missing = default). */
   keybindings: KeybindingsMap;
+  /** Feature modules that can be turned on or off from onboarding / settings. */
+  modules: ModuleSettings;
+  /** Whether the first-run setup wizard has been completed. */
+  onboarded: boolean;
 }
 
 export const DEFAULT_FONT_FAMILY =
@@ -85,6 +123,8 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   gitPullMode: "auto",
   terminalFontSize: 13,
   keybindings: {},
+  modules: { ...DEFAULT_MODULES },
+  onboarded: false,
 };
 
 /** Version written to settings.json; bumped when defaults need a one-time migration. */
@@ -166,6 +206,17 @@ export function parseSettings(raw: unknown): EditorSettings {
       else if (value === null) keybindings[id] = null;
     }
   }
+  const modulesRaw =
+    data.modules && typeof data.modules === "object" && !Array.isArray(data.modules)
+      ? (data.modules as Record<string, unknown>)
+      : {};
+  const modules: ModuleSettings = {
+    git: typeof modulesRaw.git === "boolean" ? modulesRaw.git : d.modules.git,
+    terminal: typeof modulesRaw.terminal === "boolean" ? modulesRaw.terminal : d.modules.terminal,
+    database: typeof modulesRaw.database === "boolean" ? modulesRaw.database : d.modules.database,
+    remote: typeof modulesRaw.remote === "boolean" ? modulesRaw.remote : d.modules.remote,
+  };
+  const onboarded = typeof data.onboarded === "boolean" ? data.onboarded : d.onboarded;
   return {
     theme,
     fontSize,
@@ -186,6 +237,8 @@ export function parseSettings(raw: unknown): EditorSettings {
     gitPullMode,
     terminalFontSize,
     keybindings,
+    modules,
+    onboarded,
   };
 }
 
