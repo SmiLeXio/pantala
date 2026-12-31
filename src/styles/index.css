@@ -971,3 +971,64 @@ body.row-resizing * {
   outline: 2px solid currentColor;
   outline-offset: 1px;
 }
+
+/* ------------------------------------------------------------------------- */
+/* Settings dialog + cursor style preview (M18)                              */
+/* ------------------------------------------------------------------------- */
+
+.settings-dialog {
+  animation: pantala-dialog-in 150ms ease-out;
+}
+
+@keyframes pantala-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.cursor-preview-bar {
+  transform-origin: 50% 50%;
+}
+
+.cursor-preview[data-cursor-style="blink"] .cursor-preview-bar {
+  animation: pantala-cursor-blink 1.15s steps(1, end) infinite;
+}
+
+.cursor-preview[data-cursor-style="smooth"] .cursor-preview-bar {
+  animation: pantala-cursor-smooth-preview 1.3s ease-in-out infinite;
+}
+
+@keyframes pantala-cursor-smooth-preview {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.15;
+  }
+}
+
+.cursor-preview[data-cursor-style="phase"] .cursor-preview-bar {
+  animation: pantala-cursor-phase 1.35s ease-in-out infinite;
+}
+
+.cursor-preview[data-cursor-style="expand"] .cursor-preview-bar {
+  animation: pantala-cursor-expand 1.2s ease-in-out infinite;
+}
+
+.cursor-preview[data-cursor-style="solid"] .cursor-preview-bar {
+  animation: none;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-dialog,
+  .cursor-preview-bar {
+    animation: none !important;
+  }
+}

@@ -1,7 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
-import { fuzzyMatch } from "../lib/fuzzy";
-import { isMarkdownPath } from "../lib/languages";
+import { effectiveComboFor } from "../lib/keybindings";
+import { notify } from "../lib/notify";
+import {
+  SETTINGS_SCHEMA,
+  formatSettingValue,
+  getSettingValue,
+  settingPatch,
+} from "../lib/settingsSchema";
 import { repoForPath, useGit } from "../stores/git";
 import { useSearch } from "../stores/search";
 import { useWorkspace } from "../stores/workspace";
@@ -10,14 +16,13 @@ interface Command {
   id: string;
   title: string;
   shortcut?: string;
+  /** Section header shown in the palette ("命令" / "设置"). */
+  category?: string;
+  /** Extra terms matched by the palette filter (schema keys, descriptions, keywords). */
+  keywords?: string[];
   run: () => void | Promise<void>;
 }
 
-const THEME_LABEL: Record<string, string> = {
-  dark: "深色",
-  light: "浅色",
-  system: "跟随系统",
-};
 
 export function CommandPalette() {
   const setOpen = useWorkspace((s) => s.setCommandPaletteOpen);
@@ -36,13 +41,14 @@ export function CommandPalette() {
 
   const commands = useMemo<Command[]>(() => {
     const s = () => useWorkspace.getState();
-    const nextTheme = (): "dark" | "light" | "system" =>
-      s().settings.theme === "dark" ? "light" : s().settings.theme === "light" ? "system" : "dark";
-    const list: Command[] = [
+    const keyOf = (id: string): string | undefined => {
+      const label = effectiveComboFor(id, s().settings.keybindings);
+      return label && label !== "未绑定" ? label : undefined;
+    };    const list: Command[] = [
       {
         id: "quick-open",
         title: "快速打开文件…",
-        shortcut: "Ctrl+P",
+        shortcut: keyOf("nav.quickOpen"),
         run: () => {
           close();
           s().setQuickOpenOpen(true);
@@ -51,7 +57,7 @@ export function CommandPalette() {
       {
         id: "content-search",
         title: "搜索: 全局内容搜索…",
-        shortcut: "Ctrl+Shift+F",
+        shortcut: keyOf("nav.globalSearch"),
         run: () => {
           close();
           const st = s();
@@ -63,7 +69,7 @@ export function CommandPalette() {
       {
         id: "find",
         title: "查找",
-        shortcut: "Ctrl+F",
+        shortcut: keyOf("editor.find"),
         run: () => {
           close();
           s().openFind(s().activePane, false);
@@ -72,7 +78,7 @@ export function CommandPalette() {
       {
         id: "replace",
         title: "查找和替换",
-        shortcut: "Ctrl+H",
+        shortcut: keyOf("editor.replace"),
         run: () => {
           close();
           s().openFind(s().activePane, true);
@@ -81,7 +87,7 @@ export function CommandPalette() {
       {
         id: "goto",
         title: "跳转到行…",
-        shortcut: "Ctrl+G",
+        shortcut: keyOf("editor.gotoLine"),
         run: () => {
           close();
           s().setGotoOpen(true);
@@ -90,7 +96,7 @@ export function CommandPalette() {
       {
         id: "save",
         title: "保存文件",
-        shortcut: "Ctrl+S",
+        shortcut: keyOf("file.save"),
         run: () => {
           close();
           void s().saveActive();
@@ -99,7 +105,7 @@ export function CommandPalette() {
       {
         id: "save-all",
         title: "保存所有文件",
-        shortcut: "Ctrl+Shift+S",
+        shortcut: keyOf("file.saveAll"),
         run: () => {
           close();
           void s().saveAll();
@@ -108,7 +114,7 @@ export function CommandPalette() {
       {
         id: "close-tab",
         title: "关闭当前标签页",
-        shortcut: "Ctrl+W",
+        shortcut: keyOf("file.closeTab"),
         run: () => {
           close();
           const st = s();
@@ -118,7 +124,7 @@ export function CommandPalette() {
       {
         id: "split",
         title: splitOpen ? "关闭分栏" : "拆分编辑器（左右两栏）",
-        shortcut: "Ctrl+\\",
+        shortcut: keyOf("view.toggleSplit"),
         run: () => {
           close();
           s().toggleSplit();
@@ -127,7 +133,7 @@ export function CommandPalette() {
       {
         id: "sidebar",
         title: sidebarVisible ? "隐藏侧栏" : "显示侧栏",
-        shortcut: "Ctrl+B",
+        shortcut: keyOf("view.toggleSidebar"),
         run: () => {
           close();
           s().toggleSidebar();
@@ -136,102 +142,10 @@ export function CommandPalette() {
       {
         id: "terminal",
         title: "终端: 显示或隐藏终端面板",
-        shortcut: "Ctrl+`",
+        shortcut: keyOf("view.toggleTerminal"),
         run: () => {
           close();
           void s().openTerminalHere();
-        },
-      },
-      {
-        id: "wrap",
-        title: settings.wordWrap ? "关闭自动换行" : "开启自动换行",
-        run: () => {
-          close();
-          void s().updateSettings({ wordWrap: !s().settings.wordWrap });
-        },
-      },
-      {
-        id: "line-numbers",
-        title: settings.lineNumbers ? "隐藏行号" : "显示行号",
-        run: () => {
-          close();
-          void s().updateSettings({ lineNumbers: !s().settings.lineNumbers });
-        },
-      },
-      {
-        id: "smooth-caret",
-        title: settings.cursorSmoothCaretAnimation
-          ? "关闭光标平滑插入动画"
-          : "开启光标平滑插入动画",
-        run: () => {
-          close();
-          void s().updateSettings({
-            cursorSmoothCaretAnimation: !s().settings.cursorSmoothCaretAnimation,
-          });
-        },
-      },
-      {
-        id: "markdown-read",
-        title: "Markdown: 切换聚焦编辑视图（点击段落编辑）",
-        run: () => {
-          close();
-          const st = s();
-          const tab = st.tabs.find((t) => t.id === st.activeTabId);
-          if (!tab || !isMarkdownPath(tab.path)) return;
-          const current = st.markdownModes[tab.id] ?? "source";
-          st.setMarkdownMode(tab.id, current === "read" ? "source" : "read");
-        },
-      },
-      {
-        id: "markdown-split",
-        title: "Markdown: 切换对照视图（左源码右预览）",
-        run: () => {
-          close();
-          const st = s();
-          const tab = st.tabs.find((t) => t.id === st.activeTabId);
-          if (!tab || !isMarkdownPath(tab.path)) return;
-          const current = st.markdownModes[tab.id] ?? "source";
-          st.setMarkdownMode(tab.id, current === "split" ? "source" : "split");
-        },
-      },
-      {
-        id: "trim",
-        title: settings.trimTrailingWhitespace ? "关闭保存时清理行尾空白" : "开启保存时清理行尾空白",
-        run: () => {
-          close();
-          void s().updateSettings({ trimTrailingWhitespace: !s().settings.trimTrailingWhitespace });
-        },
-      },
-      {
-        id: "auto-save",
-        title: settings.autoSave ? "关闭自动保存" : "开启自动保存",
-        run: () => {
-          close();
-          void s().updateSettings({ autoSave: !s().settings.autoSave });
-        },
-      },
-      {
-        id: "theme",
-        title: `切换主题（当前：${THEME_LABEL[settings.theme] ?? settings.theme}）`,
-        run: () => {
-          close();
-          void s().updateSettings({ theme: nextTheme() });
-        },
-      },
-      {
-        id: "show-ignored",
-        title: settings.showIgnored ? "隐藏被忽略文件" : "显示被忽略文件（.gitignore / .ignore）",
-        run: () => {
-          close();
-          void s().updateSettings({ showIgnored: !s().settings.showIgnored });
-        },
-      },
-      {
-        id: "show-hidden",
-        title: settings.showHidden ? "隐藏隐藏文件" : "显示隐藏文件",
-        run: () => {
-          close();
-          void s().updateSettings({ showHidden: !s().settings.showHidden });
         },
       },
       {
@@ -346,7 +260,7 @@ export function CommandPalette() {
       {
         id: "settings",
         title: "打开设置",
-        shortcut: "Ctrl+,",
+        shortcut: keyOf("settings.open"),
         run: () => {
           close();
           s().setSettingsOpen(true);
@@ -355,7 +269,7 @@ export function CommandPalette() {
       {
         id: "settings-file",
         title: "打开设置文件 (settings.json)",
-        shortcut: "Ctrl+Shift+,",
+        shortcut: keyOf("settings.openFile"),
         run: () => {
           close();
           const st = s();
@@ -365,16 +279,16 @@ export function CommandPalette() {
       {
         id: "shortcuts",
         title: "帮助: 键盘快捷键",
-        shortcut: "F1",
+        shortcut: keyOf("settings.shortcuts"),
         run: () => {
           close();
-          s().setShortcutsOpen(true);
+          s().openSettings({ category: "keybindings" });
         },
       },
       {
         id: "perf",
         title: "开发: 切换性能面板 (?perf)",
-        shortcut: "F2",
+        shortcut: keyOf("dev.perfPanel"),
         run: () => {
           close();
           const st = s();
@@ -382,13 +296,49 @@ export function CommandPalette() {
         },
       },
     ];
+
+    // Schema-driven settings: one `设置：…` entry per schema item, plus a
+    // `切换 …` command for every boolean toggle.
+    for (const def of SETTINGS_SCHEMA) {
+      const commonKeywords = [def.key, def.label, def.description, ...def.keywords, "设置", "settings"];
+      if (def.control === "toggle") {
+        list.push({
+          id: `setting-toggle:${def.key}`,
+          title: `切换 ${def.label}`,
+          category: "设置",
+          keywords: ["切换", "开启", "关闭", "开关", ...commonKeywords],
+          run: () => {
+            close();
+            const st = s();
+            const current = getSettingValue(st.settings, def.key);
+            const next = !current;
+            void st.updateSettings(settingPatch(st.settings, def.key, next));
+            notify.success(`${def.label}已${next ? "开启" : "关闭"}`);
+          },
+        });
+      }
+      list.push({
+        id: `setting:${def.key}`,
+        title: `设置：${def.label}（当前 ${formatSettingValue(settings, def)}）`,
+        category: "设置",
+        keywords: commonKeywords,
+        run: () => {
+          close();
+          s().openSettings({ category: def.group, item: def.key });
+        },
+      });
+    }
     return list;
   }, [settings, splitOpen, sidebarVisible, activeTabId]);
 
   const filtered = useMemo(() => {
     const q = query.trim();
     if (!q) return commands;
-    return commands.filter((c) => fuzzyMatch(q, c.title) || (c.shortcut && fuzzyMatch(q, c.shortcut)));
+    const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return commands.filter((c) => {
+      const haystack = [c.title, c.shortcut ?? "", ...(c.keywords ?? [])].join(" ").toLowerCase();
+      return tokens.every((tok) => haystack.includes(tok));
+    });
   }, [commands, query]);
 
   useEffect(() => {
@@ -460,25 +410,35 @@ export function CommandPalette() {
           {filtered.length === 0 ? (
             <div className="px-3 py-6 text-center text-xs text-muted">没有匹配的命令</div>
           ) : (
-            filtered.map((cmd, index) => (
-              <button
-                key={cmd.id}
-                type="button"
-                data-index={index}
-                onMouseEnter={() => setSelected(index)}
-                onClick={() => runCommand(cmd)}
-                className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-[13px] ${
-                  index === selected ? "bg-line text-ink" : "text-muted hover:bg-panel"
-                }`}
-              >
-                <span className="truncate">{cmd.title}</span>
-                {cmd.shortcut && (
-                  <span className="shrink-0 rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">
-                    {cmd.shortcut}
-                  </span>
-                )}
-              </button>
-            ))
+            filtered.map((cmd, index) => {
+              const category = cmd.category ?? "命令";
+              const prev = index > 0 ? (filtered[index - 1].category ?? "命令") : null;
+              return (
+                <Fragment key={cmd.id}>
+                  {category !== prev && (
+                    <div className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                      {category}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    data-index={index}
+                    onMouseEnter={() => setSelected(index)}
+                    onClick={() => runCommand(cmd)}
+                    className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-[13px] ${
+                      index === selected ? "bg-line text-ink" : "text-muted hover:bg-panel"
+                    }`}
+                  >
+                    <span className="truncate">{cmd.title}</span>
+                    {cmd.shortcut && (
+                      <span className="shrink-0 rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">
+                        {cmd.shortcut}
+                      </span>
+                    )}
+                  </button>
+                </Fragment>
+              );
+            })
           )}
         </div>
         <div className="flex items-center justify-between border-t border-line px-3 py-1 text-[11px] text-muted">

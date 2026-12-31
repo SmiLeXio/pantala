@@ -4,7 +4,6 @@ import {
   Database01Icon,
   Folder01Icon,
   GitBranchIcon,
-  KeyboardIcon,
   Search01Icon,
   Settings01Icon,
 } from "@hugeicons/core-free-icons";
@@ -204,13 +203,6 @@ export function ActivityRail() {
           onClick={() => void useWorkspace.getState().openTerminalHere()}
         >
           <UiIcon icon={ComputerTerminal01Icon} size={19} strokeWidth={1.6} />
-        </RailButton>
-        <RailButton
-          label="键盘快捷键"
-          title="键盘快捷键 (F1)"
-          onClick={() => useWorkspace.getState().setShortcutsOpen(true)}
-        >
-          <UiIcon icon={KeyboardIcon} size={19} strokeWidth={1.6} />
         </RailButton>
         <RailButton
           label="设置"

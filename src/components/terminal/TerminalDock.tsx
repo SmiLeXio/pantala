@@ -84,6 +84,7 @@ function TerminalSession({
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const theme = useWorkspace((s) => s.settings.theme);
+  const terminalFontSize = useWorkspace((s) => s.settings.terminalFontSize);
   const dark = useResolvedDark(theme);
   const darkRef = useRef(dark);
   darkRef.current = dark;
@@ -112,7 +113,7 @@ function TerminalSession({
     };
 
     const term = new Terminal({
-      fontSize: 13,
+      fontSize: terminalFontSize,
       fontFamily: '"Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace',
       cursorBlink: true,
       cursorStyle: "bar",
@@ -218,6 +219,17 @@ function TerminalSession({
       termRef.current.options.theme = dark ? DARK_THEME : LIGHT_THEME;
     }
   }, [dark]);
+
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.fontSize = terminalFontSize;
+    try {
+      fitRef.current?.fit();
+    } catch {
+      // Container not measurable yet.
+    }
+  }, [terminalFontSize]);
 
   return (
     <div className="terminal-host h-full w-full bg-bg px-2 pt-1.5 pb-1">

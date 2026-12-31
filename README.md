@@ -45,6 +45,13 @@
 - 编辑体验：`package.json` 的 `scripts` 每项上方显示「执行」按钮，点击在项目内嵌终端中运行（根据 `packageManager` 字段或 lockfile 自动选择 npm / pnpm / yarn / bun，运行前自动保存未保存的 `package.json`）
 - 编码自动识别（UTF-8 / UTF-16 / GBK），保存保持原编码与换行符；`Ctrl+S` 原子写入
 
+### 设置与命令面板
+- 两栏设置面板（分类导航 + 内容），左侧顶部搜索跨分类平铺结果并高亮命中，Enter 定位到设置项，自动记住上次分类；全部设置项由 schema 驱动，支持已修改标记、单条 / 整页恢复默认与底部「在 settings.json 中编辑」
+- 控件：switch、主题三张预览卡、字号步进与示例预览、光标样式动态预览、字体等宽预览、数字步进 / 滑杆；设置面板按需懒加载
+- 命令面板（`Ctrl+Shift+P`）可直接修改设置：每项生成「设置：xxx」结果，布尔项生成「切换 xxx」命令并即时生效
+- 快捷键注册表：所有快捷键可在「设置 → 快捷键」中搜索、录制改键、解绑、冲突替换与恢复默认，保存到 `settings.json` 的 `keybindings`；`F1` 直接打开快捷键页
+
+
 ### Git
 - Zed 风格的「修改 / 历史」Git 面板，全中文界面
 - 修改页：已跟踪 / 未跟踪分组、每文件 `+增 / -删` 行数统计、文件级与 hunk 级暂存 / 取消暂存 / 丢弃
@@ -176,9 +183,9 @@ release 构建在 Windows 11 / WebView2 上的实测（目标见 [docs/plan.md](
 | `Ctrl+Shift+E` | 资源管理器 |
 | `Ctrl+Shift+G` | Git 变更 |
 | `Ctrl+Enter` | 提交 |
-| `F1` / `F2` | 快捷键面板 / 性能面板 |
+| `F1` / `F2` | 设置 · 快捷键 / 性能面板 |
 
-完整快捷键见应用内 `F1` 面板。
+完整快捷键见应用内「设置 → 快捷键」（`F1`）。
 
 ## 项目结构
 
@@ -201,6 +208,9 @@ docs/                     设计方案、命名记录、数据库方案、变更
 
 - [设计方案](docs/plan.md)
 - [数据库模块方案](docs/db-plan.md)
+- [设置界面方案](docs/settings-plan.md)
+- [模块化与首次设置向导方案](docs/modules-plan.md)
+- [SSH 远程方案](docs/remote-plan.md)
 - [命名记录](docs/naming.md)
 - [完整变更记录](docs/CHANGELOG.md)
 

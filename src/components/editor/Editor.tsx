@@ -34,6 +34,7 @@ import {
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 
+import { editorKeymapBindings } from "../../lib/keybindings";
 import { columnSelection } from "../../lib/columnSelection";
 import { cursors } from "../../lib/cursors";
 import {
@@ -73,6 +74,7 @@ const themeSlot = new Compartment();
 const tabSlot = new Compartment();
 const wrapSlot = new Compartment();
 const gutterSlot = new Compartment();
+const editorKeymapSlot = new Compartment();
 
 const pantalaDark = EditorView.theme(
   {
@@ -163,12 +165,31 @@ function tabExtensions(tabSize: number): Extension {
   return [EditorState.tabSize.of(size), indentUnit.of(" ".repeat(size))];
 }
 
+function editorRegistryKeymap(settings: EditorSettings): Extension {
+  const bindings = editorKeymapBindings(settings.keybindings);
+  const runners: Record<string, (view: EditorView) => boolean> = {
+    "editor.selectNextOccurrence": selectNextOccurrence,
+    "editor.addCursorAbove": addCursorAbove,
+    "editor.addCursorBelow": addCursorBelow,
+  };
+  return keymap.of(
+    bindings
+      .filter((binding) => binding.commandId in runners)
+      .map((binding) => ({
+        key: binding.key,
+        run: runners[binding.commandId],
+        preventDefault: true,
+      })),
+  );
+}
+
 function configExtensions(settings: EditorSettings, dark: boolean): Extension[] {
   return [
     themeSlot.of(themeExtensions(dark)),
     tabSlot.of(tabExtensions(settings.tabSize)),
     wrapSlot.of(settings.wordWrap ? EditorView.lineWrapping : []),
     gutterSlot.of(settings.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []),
+    editorKeymapSlot.of(editorRegistryKeymap(settings)),
   ];
 }
 
@@ -295,16 +316,15 @@ function baseExtensions(settings: EditorSettings, dark: boolean, path?: string):
     searchHighlighter,
     indentGuides,
     columnSelection,
+    // Registry keymap (configExtensions) is registered before built-in keymaps
+    // so user-recorded editor shortcuts take precedence.
+    ...configExtensions(settings, dark),
     keymap.of([
-      { key: "Mod-d", run: selectNextOccurrence },
-      { key: "Mod-Alt-ArrowUp", run: addCursorAbove },
-      { key: "Mod-Alt-ArrowDown", run: addCursorBelow },
       ...closeBracketsKeymap,
       ...defaultKeymap,
       ...historyKeymap,
       indentWithTab,
     ]),
-    ...configExtensions(settings, dark),
     languageSlot.of([]),
     ...(isPackageJsonPath(path) && path ? [packageScriptRunner(path)] : []),
   ];
@@ -312,7 +332,7 @@ function baseExtensions(settings: EditorSettings, dark: boolean, path?: string):
 
 let lastConfigKey = "";
 function applyEditorSettings(settings: EditorSettings, dark: boolean): void {
-  const key = `${dark}|${settings.tabSize}|${settings.wordWrap}|${settings.lineNumbers}`;
+  const key = `${dark}|${settings.tabSize}|${settings.wordWrap}|${settings.lineNumbers}|${JSON.stringify(settings.keybindings)}`;
   if (key === lastConfigKey) return;
   lastConfigKey = key;
   const effects = [
@@ -320,6 +340,7 @@ function applyEditorSettings(settings: EditorSettings, dark: boolean): void {
     tabSlot.reconfigure(tabExtensions(settings.tabSize)),
     wrapSlot.reconfigure(settings.wordWrap ? EditorView.lineWrapping : []),
     gutterSlot.reconfigure(settings.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []),
+    editorKeymapSlot.reconfigure(editorRegistryKeymap(settings)),
   ];
   for (const [id, state] of [...editorStates]) {
     try {

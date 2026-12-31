@@ -16,6 +16,20 @@ export const CURSOR_STYLES: readonly CursorStyle[] = [
   "solid",
 ];
 
+/** User overrides for keybindings: a combo string, or null to unbind. Missing key = default. */
+export type KeybindingOverride = string | null;
+export type KeybindingsMap = Record<string, KeybindingOverride>;
+
+export type SettingsCategory =
+  | "appearance"
+  | "editor"
+  | "files"
+  | "git"
+  | "terminal"
+  | "database"
+  | "keybindings"
+  | "about";
+
 export interface EditorSettings {
   theme: ThemeMode;
   fontSize: number;
@@ -42,6 +56,10 @@ export interface EditorSettings {
   dbQueryTimeoutMs: number;
   /** How `git pull` reconciles local and remote work (auto follows git config). */
   gitPullMode: GitPullMode;
+  /** Terminal font size in pixels. */
+  terminalFontSize: number;
+  /** Per-command overrides for the keybinding registry (missing = default). */
+  keybindings: KeybindingsMap;
 }
 
 export const DEFAULT_FONT_FAMILY =
@@ -65,6 +83,8 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   dbMaxRows: 1000,
   dbQueryTimeoutMs: 30000,
   gitPullMode: "auto",
+  terminalFontSize: 13,
+  keybindings: {},
 };
 
 /** Version written to settings.json; bumped when defaults need a one-time migration. */
@@ -135,6 +155,17 @@ export function parseSettings(raw: unknown): EditorSettings {
     (GIT_PULL_MODES as readonly string[]).includes(data.gitPullMode)
       ? (data.gitPullMode as GitPullMode)
       : d.gitPullMode;
+  const terminalFontSize =
+    typeof data.terminalFontSize === "number" && Number.isFinite(data.terminalFontSize)
+      ? clamp(Math.round(data.terminalFontSize), 10, 24)
+      : d.terminalFontSize;
+  const keybindings: KeybindingsMap = {};
+  if (data.keybindings && typeof data.keybindings === "object" && !Array.isArray(data.keybindings)) {
+    for (const [id, value] of Object.entries(data.keybindings as Record<string, unknown>)) {
+      if (typeof value === "string" && value.trim()) keybindings[id] = value.trim();
+      else if (value === null) keybindings[id] = null;
+    }
+  }
   return {
     theme,
     fontSize,
@@ -153,6 +184,8 @@ export function parseSettings(raw: unknown): EditorSettings {
     dbMaxRows,
     dbQueryTimeoutMs,
     gitPullMode,
+    terminalFontSize,
+    keybindings,
   };
 }
 

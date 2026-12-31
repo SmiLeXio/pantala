@@ -22,6 +22,7 @@ import {
   serializeSettings,
   SETTINGS_VERSION,
   type EditorSettings,
+  type SettingsCategory,
 } from "../lib/settings";
 import {
   createDir,
@@ -123,6 +124,8 @@ interface WorkspaceState {
   status: StatusMessage | null;
   settings: EditorSettings;
   settingsPath: string | null;
+  /** Category / item the settings dialog should open to (consumed by SettingsPanel). */
+  settingsTarget: { category?: SettingsCategory; item?: string; seq: number } | null;
   /** Bumped whenever an editor buffer is reloaded from disk (external changes). */
   reloadToken: number;
   quickOpenOpen: boolean;
@@ -136,7 +139,6 @@ interface WorkspaceState {
   findRequest: FindRequest | null;
   /** Per-tab Markdown view mode (missing / "source" = normal editor). */
   markdownModes: Record<string, MarkdownViewMode>;
-  shortcutsOpen: boolean;
   perfOpen: boolean;
   /** True while the database workspace (SQL / data tabs) replaces the file editor area. */
   dbWorkspaceOpen: boolean;
@@ -149,9 +151,10 @@ interface WorkspaceState {
   setQuickOpenOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  /** Open settings, optionally switching to a category and highlighting a setting row. */
+  openSettings: (target?: { category?: SettingsCategory; item?: string }) => void;
   setGotoOpen: (open: boolean) => void;
   setMarkdownMode: (tabId: string, mode: MarkdownViewMode) => void;
-  setShortcutsOpen: (open: boolean) => void;
   setPerfOpen: (open: boolean) => void;
   setDbWorkspaceOpen: (open: boolean) => void;
   setDbStatus: (status: DbStatus | null) => void;
@@ -458,6 +461,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     status: null,
     settings: DEFAULT_SETTINGS,
     settingsPath: null,
+    settingsTarget: null,
     reloadToken: 0,
     quickOpenOpen: false,
     commandPaletteOpen: false,
@@ -468,7 +472,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     revealRequest: null,
     findRequest: null,
     markdownModes: {},
-    shortcutsOpen: false,
     perfOpen: isPerfRequested(),
     dbWorkspaceOpen: false,
     dbStatus: null,
@@ -578,7 +581,16 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     },
 
     setSettingsOpen(open) {
-      set({ settingsOpen: open });
+      set(open ? { settingsOpen: true, settingsTarget: null } : { settingsOpen: false });
+    },
+
+    openSettings(target) {
+      set((s) => ({
+        settingsOpen: true,
+        settingsTarget: target
+          ? { ...target, seq: (s.settingsTarget?.seq ?? 0) + 1 }
+          : null,
+      }));
     },
 
     setGotoOpen(open) {
@@ -589,10 +601,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
       set((s) => ({
         markdownModes: { ...s.markdownModes, [tabId]: mode },
       }));
-    },
-
-    setShortcutsOpen(open) {
-      set({ shortcutsOpen: open });
     },
 
     setPerfOpen(open) {

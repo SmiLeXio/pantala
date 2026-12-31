@@ -23,6 +23,7 @@ import { PendingCloseDialog } from "../components/PendingCloseDialog";
 import { SearchPanel } from "../components/SearchPanel";
 import { StatusBar } from "../components/StatusBar";
 import { TitleBar, WindowResizeHandles } from "../components/TitleBar";
+import { handleGlobalKeyDown } from "../lib/keybindings";
 import type { PaneId } from "../lib/editorStates";
 import {
   SIDEBAR_DEFAULT_WIDTH,
@@ -58,9 +59,6 @@ const GotoLine = lazy(() =>
 );
 const SettingsPanel = lazy(() =>
   import("../components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })),
-);
-const ShortcutsPanel = lazy(() =>
-  import("../components/ShortcutsPanel").then((m) => ({ default: m.ShortcutsPanel })),
 );
 const PerfPanel = lazy(() =>
   import("../components/PerfPanel").then((m) => ({ default: m.PerfPanel })),
@@ -228,7 +226,6 @@ export default function App() {
   const commandPaletteOpen = useWorkspace((s) => s.commandPaletteOpen);
   const settingsOpen = useWorkspace((s) => s.settingsOpen);
   const gotoOpen = useWorkspace((s) => s.gotoOpen);
-  const shortcutsOpen = useWorkspace((s) => s.shortcutsOpen);
   const perfOpen = useWorkspace((s) => s.perfOpen);
   const sidebarVisible = useWorkspace((s) => s.sidebarVisible);
   const dbWorkspaceOpen = useWorkspace((s) => s.dbWorkspaceOpen);
@@ -311,145 +308,10 @@ export default function App() {
     };
   }, []);
 
-  // Global shortcuts.
+  // Global shortcuts are resolved from the keybinding registry (settings.keybindings).
   useEffect(() => {
-    const cycleTab = (dir: 1 | -1) => {
-      const store = useWorkspace.getState();
-      const paneTabs = store.tabs.filter((t) => t.pane === store.activePane);
-      if (paneTabs.length === 0) return;
-      const idx = paneTabs.findIndex((t) => t.id === store.activeTabId);
-      const next = paneTabs[(idx + dir + paneTabs.length) % paneTabs.length];
-      store.setActiveTab(next.id);
-    };
-
     const onKeyDown = (e: KeyboardEvent) => {
-      const store = useWorkspace.getState();
-      // While the embedded terminal has focus, keystrokes belong to the shell;
-      // only Ctrl+` (toggle panel) is handled by the editor shell.
-      const target = e.target instanceof HTMLElement ? e.target : null;
-      if (target?.closest("[data-terminal-panel]")) {
-        if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === "`") {
-          e.preventDefault();
-          useTerminals.getState().setVisible(false);
-        }
-        return;
-      }
-      if (e.key === "F1") {
-        e.preventDefault();
-        store.setShortcutsOpen(!store.shortcutsOpen);
-        return;
-      }
-      if (e.key === "F2") {
-        e.preventDefault();
-        store.setPerfOpen(!store.perfOpen);
-        return;
-      }
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-      const key = e.key.toLowerCase();
-      // While the database workspace is in front, file-editor shortcuts (Ctrl+S/W/P/F/G/Tab…)
-      // must not act on hidden file tabs. Sidebar toggle, settings and terminal still work.
-      if (store.dbWorkspaceOpen) {
-        if (!e.shiftKey && key === "b") {
-          e.preventDefault();
-          store.toggleSidebar();
-        } else if (!e.shiftKey && (e.code === "Comma" || key === "," || key === "<")) {
-          e.preventDefault();
-          store.setSettingsOpen(true);
-        } else if (!e.shiftKey && key === "`") {
-          e.preventDefault();
-          void store.openTerminalHere();
-        }
-        return;
-      }
-      if (e.shiftKey) {
-        if (key === "p") {
-          e.preventDefault();
-          store.setCommandPaletteOpen(!store.commandPaletteOpen);
-        } else if (key === "f") {
-          e.preventDefault();
-          store.setCommandPaletteOpen(false);
-          store.setQuickOpenOpen(false);
-          if (!store.sidebarVisible) store.toggleSidebar();
-          useGit.getState().setSidebarMode("search");
-          useSearch.getState().requestFocus();
-        } else if (key === "e") {
-          e.preventDefault();
-          if (!store.sidebarVisible) store.toggleSidebar();
-          useGit.getState().setSidebarMode("explorer");
-        } else if (key === "g") {
-          e.preventDefault();
-          if (!store.sidebarVisible) store.toggleSidebar();
-          useGit.getState().setSidebarMode("git");
-          useGit.getState().setGitView("changes");
-        } else if (key === "s") {
-          e.preventDefault();
-          void store.saveAll();
-        } else if (key === "tab") {
-          e.preventDefault();
-          cycleTab(-1);
-        } else if (e.code === "Comma" || key === "," || key === "<") {
-          e.preventDefault();
-          if (store.settingsPath) void store.openFile(store.settingsPath);
-        }
-        return;
-      }
-      switch (key) {
-        case "s":
-          e.preventDefault();
-          void store.saveActive();
-          break;
-        case "p": {
-          e.preventDefault();
-          if (store.roots.length === 0) return;
-          if (store.commandPaletteOpen) store.setCommandPaletteOpen(false);
-          store.setQuickOpenOpen(!store.quickOpenOpen);
-          break;
-        }
-        case "f":
-          e.preventDefault();
-          if (!store.activeTabId) return;
-          store.setCommandPaletteOpen(false);
-          store.setQuickOpenOpen(false);
-          store.openFind(store.activePane, false);
-          break;
-        case "h":
-          e.preventDefault();
-          if (!store.activeTabId) return;
-          store.setCommandPaletteOpen(false);
-          store.setQuickOpenOpen(false);
-          store.openFind(store.activePane, true);
-          break;
-        case "g":
-          e.preventDefault();
-          if (store.activeTabId) store.setGotoOpen(true);
-          break;
-        case "b":
-          e.preventDefault();
-          store.toggleSidebar();
-          break;
-        case "w":
-          e.preventDefault();
-          if (store.activeTabId) store.requestCloseTab(store.activeTabId);
-          break;
-        case "tab":
-          e.preventDefault();
-          cycleTab(1);
-          break;
-        case "`":
-          e.preventDefault();
-          void store.openTerminalHere();
-          break;
-        case ",":
-          e.preventDefault();
-          store.setSettingsOpen(true);
-          break;
-        case "\\":
-          e.preventDefault();
-          store.toggleSplit();
-          break;
-        default:
-          break;
-      }
+      handleGlobalKeyDown(e);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -561,9 +423,6 @@ export default function App() {
         {commandPaletteOpen && <CommandPalette />}
         {settingsOpen && <SettingsPanel />}
         {gotoOpen && <GotoLine />}
-        {shortcutsOpen && (
-          <ShortcutsPanel onClose={() => useWorkspace.getState().setShortcutsOpen(false)} />
-        )}
         {perfOpen && <PerfPanel onClose={() => useWorkspace.getState().setPerfOpen(false)} />}
       </Suspense>
       <PendingCloseDialog />
