@@ -4,6 +4,7 @@
 //! through the per-repo queue, and `conflict.rs` conflict resolution.
 
 mod cmd;
+mod conflict;
 mod error;
 mod outlog;
 mod queue;
@@ -229,6 +230,33 @@ pub async fn git_file_pair(
 #[tauri::command]
 pub async fn git_abort_operation(repo: String) -> Result<String, GitError> {
     write::git_abort_operation(repo).await
+}
+
+#[tauri::command]
+pub async fn git_conflict_files(repo: String) -> Result<Vec<GitConflictFile>, GitError> {
+    conflict::git_conflict_files(repo).await
+}
+
+#[tauri::command]
+pub async fn git_resolve_conflict(
+    repo: String,
+    path: String,
+    mode: String,
+) -> Result<String, GitError> {
+    conflict::git_resolve_conflict(repo, path, mode).await
+}
+
+#[tauri::command]
+pub async fn git_operation_status(repo: String) -> Result<GitOperationStatus, GitError> {
+    conflict::git_operation_status(repo).await
+}
+
+#[tauri::command]
+pub async fn git_operation_action(
+    repo: String,
+    action: String,
+) -> Result<GitOperationResult, GitError> {
+    conflict::git_operation_action(repo, action).await
 }
 
 #[tauri::command]

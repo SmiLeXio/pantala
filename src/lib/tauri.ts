@@ -219,6 +219,26 @@ export interface GitOperationStatus {
   canAbort: boolean;
 }
 
+export interface GitOperationResult {
+  status: "done" | "conflict";
+  message: string;
+  operation: string | null;
+  conflicted: string[];
+  detail: string | null;
+}
+
+export const gitConflictFiles = (repo: string) =>
+  invoke<GitConflictFile[]>("git_conflict_files", { repo });
+
+export const gitResolveConflict = (repo: string, path: string, mode: string) =>
+  invoke<string>("git_resolve_conflict", { repo, path, mode });
+
+export const gitOperationStatus = (repo: string) =>
+  invoke<GitOperationStatus>("git_operation_status", { repo });
+
+export const gitOperationAction = (repo: string, action: "continue" | "skip" | "abort") =>
+  invoke<GitOperationResult>("git_operation_action", { repo, action });
+
 export const gitOutputList = () => invoke<GitOutputEntry[]>("git_output_list");
 
 export const gitOutputClear = () => invoke<void>("git_output_clear");

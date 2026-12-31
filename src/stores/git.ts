@@ -3,7 +3,6 @@ import { listen } from "@tauri-apps/api/event";
 
 import {
   formatError,
-  gitAbortOperation,
   gitApplyPatch,
   gitBranches,
   gitCheckout,
@@ -17,11 +16,13 @@ import {
   gitIgnorePath,
   gitLog,
   gitMerge,
+  gitOperationAction,
   gitOutputClear,
   gitOutputList,
   gitPull,
   gitPush,
   gitRenameBranch,
+  gitResolveConflict,
   gitStage,
   gitStatus,
   gitUnstage,
@@ -45,6 +46,7 @@ import {
   type GitWorktree,
 } from "../lib/tauri";
 import { useTerminals } from "./terminal";
+import { useWorkspace } from "./workspace";
 import { perfStat } from "../lib/perf";
 import { notify } from "../lib/notify";
 
@@ -86,6 +88,26 @@ export interface RunningGitOperation {
 export type MergeOutcome =
   | { ok: true; result: GitMergeResult }
   | { ok: false; code: string; text: string };
+
+/** User-facing conflict choices, independent of git's ours/theirs naming. */
+export type ConflictChoice = "current" | "incoming" | "both" | "mark";
+
+/**
+ * Map a semantic choice to git's `--ours` / `--theirs`.
+ *
+ * During a rebase HEAD is the upstream branch being rebased onto, so git's
+ * `ours` is the incoming upstream version and `theirs` is the local commit
+ * being replayed (the current branch's version). Merge and cherry-pick keep
+ * the intuitive mapping: ours = current branch, theirs = incoming.
+ */
+export function conflictModeFor(
+  operation: string | null | undefined,
+  choice: ConflictChoice,
+): "ours" | "theirs" | "both" | "mark" {
+  if (choice === "current") return operation === "rebase" ? "theirs" : "ours";
+  if (choice === "incoming") return operation === "rebase" ? "ours" : "theirs";
+  return choice;
+}
 
 interface GitState {
   repos: Record<string, GitRepoStatus>;
@@ -160,6 +182,8 @@ interface GitState {
   fetch: (repo: string) => Promise<boolean>;
   pull: (repo: string, strategy?: string) => Promise<GitPullResult | null>;
   push: (repo: string) => Promise<boolean>;
+  resolveConflict: (repo: string, path: string, choice: ConflictChoice) => Promise<boolean>;
+  operationAction: (repo: string, action: "continue" | "skip" | "abort") => Promise<boolean>;
   abortOperation: (repo: string) => Promise<boolean>;
   openOutput: (focusId?: number | null) => void;
   closeOutput: () => void;
@@ -817,12 +841,76 @@ export const useGit = create<GitState>((set, get) => {
     },
 
     async abortOperation(repo) {
-      return op("放弃操作", async () => {
-        const msg = await gitAbortOperation(repo);
-        await Promise.all([refreshRepo(repo), get().refreshLog(repo), get().loadBranches(repo)]);
+      return get().operationAction(repo, "abort");
+    },
+
+    async resolveConflict(repo, path, choice) {
+      const operation = get().repos[repo]?.operation ?? null;
+      const mode = conflictModeFor(operation, choice);
+      const labels: Record<ConflictChoice, string> = {
+        current: "采用当前分支的版本",
+        incoming: "采用传入的版本",
+        both: "保留双方内容",
+        mark: "标记已解决",
+      };
+      return op(labels[choice], async () => {
+        const msg = await gitResolveConflict(repo, path, mode);
+        await Promise.all([
+          refreshRepo(repo),
+          get().loadBranches(repo),
+          get().refreshLog(repo),
+        ]);
         set((s) => ({ diffVersion: s.diffVersion + 1 }));
+        const target = normPath(`${repo.replace(/\\/g, "/")}/${path}`);
+        for (const tab of useWorkspace.getState().tabs) {
+          if (normPath(tab.path) === target) {
+            void useWorkspace.getState().syncTabFromDisk(tab.id, tab.path);
+          }
+        }
         return msg;
       });
+    },
+
+    async operationAction(repo, action) {
+      const labels = {
+        continue: "继续操作",
+        skip: "跳过提交",
+        abort: "放弃操作",
+      } as const;
+      const label = labels[action];
+      set({ busy: label });
+      try {
+        const result = await gitOperationAction(repo, action);
+        await Promise.all([
+          refreshRepo(repo),
+          get().refreshLog(repo),
+          get().loadBranches(repo),
+        ]);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
+        if (result.status === "done") {
+          notify.success(result.message);
+        } else {
+          notify.error(result.message, {
+            description:
+              result.conflicted.length > 0
+                ? `冲突文件：${result.conflicted.join("、")}`
+                : undefined,
+            detail: result.detail ?? undefined,
+            key: `git-operation-${action}-${repo}`,
+          });
+        }
+        return true;
+      } catch (err) {
+        await Promise.all([
+          refreshRepo(repo),
+          get().refreshLog(repo),
+          get().loadBranches(repo),
+        ]);
+        notifyFailure(label, err);
+        return false;
+      } finally {
+        set({ busy: null });
+      }
     },
 
     openOutput(focusId) {

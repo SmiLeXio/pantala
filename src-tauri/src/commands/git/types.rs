@@ -180,6 +180,19 @@ pub struct GitOperationStatus {
     pub can_abort: bool,
 }
 
+/// Result of continuing / skipping / aborting an in-progress merge, rebase or
+/// cherry-pick. `conflict` means the operation paused again on the next commit.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitOperationResult {
+    /// `done` | `conflict`.
+    pub status: String,
+    pub message: String,
+    pub operation: Option<String>,
+    pub conflicted: Vec<String>,
+    pub detail: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitRunOptions {

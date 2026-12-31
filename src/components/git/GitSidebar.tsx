@@ -30,11 +30,11 @@ import {
 import { UiIcon, type IconSvgElement } from "../icons";
 import { BranchCopyMenu } from "../BranchCopyMenu";
 import { activeRootOf } from "../../lib/project";
-import { gitChangeStats } from "../../lib/tauri";
-import { baseName, dirName, gitOperationStatus, repoForPath, useGit, type ReviewScope } from "../../stores/git";
+import { gitChangeStats, gitConflictFiles } from "../../lib/tauri";
+import { baseName, dirName, gitOperationStatus, repoForPath, useGit, type ConflictChoice, type ReviewScope } from "../../stores/git";
 import { useSearch } from "../../stores/search";
 import { useWorkspace } from "../../stores/workspace";
-import type { GitDiffMode, GitPullResult, GitRepoStatus } from "../../lib/tauri";
+import type { GitConflictFile, GitDiffMode, GitPullResult, GitRepoStatus } from "../../lib/tauri";
 
 type ChangeScope = ReviewScope;
 type CommitMode = "tracked" | "staged";
@@ -285,6 +285,8 @@ function ChangeRow({
   onDiscard,
   onIgnore,
   onOpenConflict,
+  conflictFile,
+  onResolveConflict,
 }: {
   row: ChangeRowData;
   stat: FileStat | undefined;
@@ -295,6 +297,8 @@ function ChangeRow({
   onDiscard: () => void;
   onIgnore: () => void;
   onOpenConflict: () => void;
+  conflictFile?: GitConflictFile;
+  onResolveConflict: (choice: ConflictChoice) => void;
 }) {
   const name = baseName(row.path);
   const dir = dirName(row.path);
@@ -306,6 +310,7 @@ function ChangeRow({
       : `暂存 ${row.path}`;
 
   return (
+    <>
     <div
       data-testid="git-change-row"
       data-path={row.path}
@@ -391,6 +396,63 @@ function ChangeRow({
         onToggle={onToggleStage}
       />
     </div>
+    {row.conflicted && (
+      <div
+        className="mb-1 flex flex-wrap items-center gap-1 rounded-b-[3px] bg-red-500/5 px-2 pt-1 pb-1.5 pl-7"
+        data-testid="git-conflict-actions"
+        data-path={row.path}
+      >
+        <button
+          type="button"
+          data-testid="git-resolve-current"
+          aria-label={`采用当前分支的版本 ${row.path}`}
+          title="采用当前分支的版本（合并/拣选时为 git --ours；变基时为正在重放的本地提交，即 git --theirs）"
+          disabled={!!busy}
+          onClick={() => onResolveConflict("current")}
+          className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
+        >
+          当前分支版本
+        </button>
+        <button
+          type="button"
+          data-testid="git-resolve-incoming"
+          aria-label={`采用传入的版本 ${row.path}`}
+          title="采用传入的版本（合并/拣选时为 git --theirs；变基时为上游分支，即 git --ours）"
+          disabled={!!busy}
+          onClick={() => onResolveConflict("incoming")}
+          className="rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-300 hover:bg-sky-500/20 disabled:opacity-40"
+        >
+          传入版本
+        </button>
+        <button
+          type="button"
+          data-testid="git-resolve-both"
+          aria-label={`两者都保留 ${row.path}`}
+          title={
+            conflictFile?.binary
+              ? "二进制文件无法自动合并双方内容，请选择当前分支或传入版本"
+              : "保留双方内容并移除冲突标记"
+          }
+          disabled={!!busy || !!conflictFile?.binary}
+          onClick={() => onResolveConflict("both")}
+          className="rounded border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent-2 hover:bg-accent/20 disabled:opacity-40"
+        >
+          两者都保留
+        </button>
+        <button
+          type="button"
+          data-testid="git-resolve-mark"
+          aria-label={`标记已解决 ${row.path}`}
+          title="标记为已解决（暂存当前文件内容）"
+          disabled={!!busy}
+          onClick={() => onResolveConflict("mark")}
+          className="rounded border border-line px-1.5 py-0.5 text-[10px] text-muted hover:bg-panel-2 hover:text-ink disabled:opacity-40"
+        >
+          标记已解决
+        </button>
+      </div>
+    )}
+    </>
   );
 }
 
@@ -421,6 +483,8 @@ export function GitSidebar() {
   const pullRepo = useGit((s) => s.pull);
   const pushRepo = useGit((s) => s.push);
   const abortOperation = useGit((s) => s.abortOperation);
+  const resolveConflict = useGit((s) => s.resolveConflict);
+  const operationAction = useGit((s) => s.operationAction);
   const refreshLog = useGit((s) => s.refreshLog);
   const operation = useGit((s) => s.operation);
   const pullMode = useWorkspace((s) => s.settings.gitPullMode);
@@ -446,6 +510,7 @@ export function GitSidebar() {
   const [pendingDiscard, setPendingDiscard] = useState<{ repo: string; paths: string[] } | null>(null);
   const [pendingAbort, setPendingAbort] = useState<string | null>(null);
   const [pullChoice, setPullChoice] = useState<{ repo: string; result: GitPullResult } | null>(null);
+  const [conflictFiles, setConflictFiles] = useState<GitConflictFile[]>([]);
   const [localError, setLocalError] = useState<string | null>(null);
   const [stats, setStats] = useState<{ repo: string; map: StatMap; limited: boolean }>({
     repo: "",
@@ -515,6 +580,31 @@ export function GitSidebar() {
 
   const status: GitRepoStatus | null = repo ? (repos[repo] ?? null) : null;
   const commits = repo ? (logs[repo] ?? null) : null;
+  const conflictKey = status?.conflicted.map((c) => c.path).join("|") ?? "";
+
+  useEffect(() => {
+    if (!repo || !conflictKey) {
+      setConflictFiles([]);
+      return;
+    }
+    let cancelled = false;
+    void gitConflictFiles(repo)
+      .then((files) => {
+        if (!cancelled) setConflictFiles(files);
+      })
+      .catch(() => {
+        if (!cancelled) setConflictFiles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repo, conflictKey]);
+
+  const conflictFileByPath = useMemo(() => {
+    const map = new Map<string, GitConflictFile>();
+    for (const file of conflictFiles) map.set(file.path, file);
+    return map;
+  }, [conflictFiles]);
 
   // Per-file line stats are fetched separately from the fast libgit2 status call.
   useEffect(() => {
@@ -1065,14 +1155,21 @@ export function GitSidebar() {
                 <div className="flex items-center gap-1 font-medium text-red-300">
                   <UiIcon icon={Alert02Icon} size={14} strokeWidth={1.7} className="shrink-0" />
                   {status.conflicted.length > 0
-                    ? `检测到 ${status.conflicted.length} 个冲突文件`
+                    ? status.operation
+                      ? `正在进行${opLabel}：${status.conflicted.length} 个冲突文件`
+                      : `检测到 ${status.conflicted.length} 个冲突文件`
                     : `正在进行${opLabel}`}
                 </div>
                 <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[10px] leading-relaxed text-muted">
-                  <li>打开冲突文件，编辑并保留需要的内容</li>
-                  <li>删除 &lt;&lt;&lt;&lt;&lt;&lt;&lt; / ======= / &gt;&gt;&gt;&gt;&gt;&gt;&gt; 标记</li>
-                  <li>点击「标记已解决」或勾选该文件</li>
+                  <li>可打开冲突文件手动编辑，或直接对文件选择「当前分支版本 / 传入版本 / 两者都保留」</li>
+                  <li>手动编辑时需删除 &lt;&lt;&lt;&lt;&lt;&lt;&lt; / ======= / &gt;&gt;&gt;&gt;&gt;&gt;&gt; 标记</li>
+                  <li>标记已解决后会暂存该文件；全部解决后点击「继续{opLabel}」</li>
                 </ol>
+                {status.operation === "rebase" && (
+                  <p className="mt-1 text-[10px] leading-relaxed text-amber-300/90" data-testid="conflict-rebase-note">
+                    变基时 git 的 ours 是上游分支（传入版本），theirs 是正在重放的当前分支提交；按钮已按「当前分支 / 传入」语义对应，请放心选择。
+                  </p>
+                )}
                 <div className="mt-1.5 flex flex-wrap gap-1">
                   {firstConflict && (
                     <button
@@ -1085,14 +1182,45 @@ export function GitSidebar() {
                     </button>
                   )}
                   {status.operation && (
-                    <button
-                      type="button"
-                      aria-label={`放弃${opLabel}`}
-                      onClick={() => setPendingAbort(repo)}
-                      className="rounded border border-line px-2 py-0.5 text-[10px] text-muted hover:bg-panel hover:text-ink"
-                    >
-                      放弃{opLabel}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        data-testid="git-operation-continue"
+                        aria-label={`继续${opLabel}`}
+                        title={
+                          status.conflicted.length > 0
+                            ? "请先解决所有冲突文件并标记为已解决"
+                            : `继续${opLabel}`
+                        }
+                        disabled={!!busy || status.conflicted.length > 0}
+                        onClick={() => void operationAction(repo, "continue")}
+                        className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        继续{opLabel}
+                      </button>
+                      {status.operation === "rebase" && (
+                        <button
+                          type="button"
+                          data-testid="git-operation-skip"
+                          aria-label="跳过当前提交"
+                          title="跳过正在重放的提交（git rebase --skip）"
+                          disabled={!!busy}
+                          onClick={() => void operationAction(repo, "skip")}
+                          className="rounded border border-line px-2 py-0.5 text-[10px] text-muted hover:bg-panel hover:text-ink disabled:opacity-40"
+                        >
+                          跳过提交
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="git-operation-abort"
+                        aria-label={`放弃${opLabel}`}
+                        onClick={() => setPendingAbort(repo)}
+                        className="rounded border border-line px-2 py-0.5 text-[10px] text-muted hover:bg-panel hover:text-ink"
+                      >
+                        放弃{opLabel}
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -1140,6 +1268,8 @@ export function GitSidebar() {
                           onDiscard={() => setPendingDiscard({ repo, paths: [row.path] })}
                           onIgnore={() => void ignorePath(repo, row.path)}
                           onOpenConflict={() => void useWorkspace.getState().openFile(row.absPath)}
+                          conflictFile={conflictFileByPath.get(row.path)}
+                          onResolveConflict={(choice) => void resolveConflict(repo, row.path, choice)}
                         />
                       ))}
                   </div>
@@ -1180,6 +1310,8 @@ export function GitSidebar() {
                           onDiscard={() => setPendingDiscard({ repo, paths: [row.path] })}
                           onIgnore={() => void ignorePath(repo, row.path)}
                           onOpenConflict={() => void useWorkspace.getState().openFile(row.absPath)}
+                          conflictFile={conflictFileByPath.get(row.path)}
+                          onResolveConflict={(choice) => void resolveConflict(repo, row.path, choice)}
                         />
                       ))}
                   </div>
