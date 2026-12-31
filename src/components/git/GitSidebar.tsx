@@ -31,10 +31,10 @@ import { UiIcon, type IconSvgElement } from "../icons";
 import { BranchCopyMenu } from "../BranchCopyMenu";
 import { activeRootOf } from "../../lib/project";
 import { gitChangeStats } from "../../lib/tauri";
-import { baseName, dirName, repoForPath, useGit, type ReviewScope } from "../../stores/git";
+import { baseName, dirName, gitOperationStatus, repoForPath, useGit, type ReviewScope } from "../../stores/git";
 import { useSearch } from "../../stores/search";
 import { useWorkspace } from "../../stores/workspace";
-import type { GitDiffMode, GitRepoStatus } from "../../lib/tauri";
+import type { GitDiffMode, GitPullResult, GitRepoStatus } from "../../lib/tauri";
 
 type ChangeScope = ReviewScope;
 type CommitMode = "tracked" | "staged";
@@ -422,6 +422,8 @@ export function GitSidebar() {
   const pushRepo = useGit((s) => s.push);
   const abortOperation = useGit((s) => s.abortOperation);
   const refreshLog = useGit((s) => s.refreshLog);
+  const operation = useGit((s) => s.operation);
+  const pullMode = useWorkspace((s) => s.settings.gitPullMode);
 
   const roots = useWorkspace((s) => s.roots);
   const activeRootPath = useWorkspace((s) => s.activeRootPath);
@@ -443,6 +445,7 @@ export function GitSidebar() {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [pendingDiscard, setPendingDiscard] = useState<{ repo: string; paths: string[] } | null>(null);
   const [pendingAbort, setPendingAbort] = useState<string | null>(null);
+  const [pullChoice, setPullChoice] = useState<{ repo: string; result: GitPullResult } | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [stats, setStats] = useState<{ repo: string; map: StatMap; limited: boolean }>({
     repo: "",
@@ -754,6 +757,20 @@ export function GitSidebar() {
     await discard(targetRepo, paths);
   };
 
+  const handlePull = async (targetRepo: string) => {
+    const result = await pullRepo(targetRepo, pullMode);
+    if (result?.status === "diverged") {
+      setPullChoice({ repo: targetRepo, result });
+    }
+  };
+
+  const resolvePullChoice = async (strategy: "rebase" | "merge") => {
+    if (!pullChoice) return;
+    const targetRepo = pullChoice.repo;
+    setPullChoice(null);
+    await pullRepo(targetRepo, strategy);
+  };
+
   const confirmAbort = async () => {
     if (!pendingAbort) return;
     const targetRepo = pendingAbort;
@@ -1019,7 +1036,24 @@ export function GitSidebar() {
                 </div>
               )}
             </div>
-            {busy && <span className="min-w-0 truncate text-[10px] text-muted">{busy}…</span>}
+            {(() => {
+              const progressText =
+                gitOperationStatus(operation, repo) ??
+                (busy ? (busy.endsWith("中") ? busy : `${busy}…`) : null);
+              if (!progressText) return null;
+              return (
+                <span
+                  className="min-w-0 truncate text-[10px] text-muted"
+                  data-testid="git-operation-progress"
+                  title={
+                    operation?.progress?.text ??
+                    (operation?.queued ? `排队中（前方 ${operation.queued} 个操作）` : progressText)
+                  }
+                >
+                  {progressText}
+                </span>
+              );
+            })()}
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto pb-2">
@@ -1249,7 +1283,7 @@ export function GitSidebar() {
                       disabled={!!busy}
                       onClick={() => {
                         setMenu(null);
-                        void pullRepo(repo);
+                        void handlePull(repo);
                       }}
                     />
                     <MenuItem
@@ -1464,6 +1498,48 @@ export function GitSidebar() {
               );
             })
           )}
+        </div>
+      )}
+
+      {pullChoice && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50"
+          onMouseDown={() => setPullChoice(null)}
+        >
+          <div
+            className="w-96 rounded-lg border border-line bg-panel-2 p-4 shadow-xl"
+            data-testid="pull-diverged-dialog"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <p className="text-sm font-medium text-ink">本地与远端已分叉</p>
+            <p className="mt-2 text-xs leading-relaxed text-muted">{pullChoice.result.message}。请选择整合远端提交的方式：</p>
+            <div className="mt-4 flex flex-col gap-2 text-[12px]">
+              <button
+                type="button"
+                data-testid="pull-choice-rebase"
+                onClick={() => void resolvePullChoice("rebase")}
+                className="rounded bg-accent px-3 py-1.5 font-medium text-[#1a1405] hover:bg-accent-2"
+              >
+                变基到远端（rebase）
+              </button>
+              <button
+                type="button"
+                data-testid="pull-choice-merge"
+                onClick={() => void resolvePullChoice("merge")}
+                className="rounded border border-line px-3 py-1.5 text-ink hover:bg-panel"
+              >
+                合并远端生成合并提交（merge）
+              </button>
+              <button
+                type="button"
+                data-testid="pull-choice-cancel"
+                onClick={() => setPullChoice(null)}
+                className="rounded px-3 py-1 text-muted hover:bg-panel hover:text-ink"
+              >
+                取消
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

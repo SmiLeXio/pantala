@@ -2,6 +2,10 @@
 
 export type ThemeMode = "dark" | "light" | "system";
 
+export type GitPullMode = "auto" | "ff-only" | "merge" | "rebase";
+
+export const GIT_PULL_MODES: readonly GitPullMode[] = ["auto", "ff-only", "merge", "rebase"];
+
 export type CursorStyle = "blink" | "smooth" | "phase" | "expand" | "solid";
 
 export const CURSOR_STYLES: readonly CursorStyle[] = [
@@ -36,6 +40,8 @@ export interface EditorSettings {
   dbMaxRows: number;
   /** Per-statement timeout for SQL queries, in milliseconds. */
   dbQueryTimeoutMs: number;
+  /** How `git pull` reconciles local and remote work (auto follows git config). */
+  gitPullMode: GitPullMode;
 }
 
 export const DEFAULT_FONT_FAMILY =
@@ -58,6 +64,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   dbAllowWrite: false,
   dbMaxRows: 1000,
   dbQueryTimeoutMs: 30000,
+  gitPullMode: "auto",
 };
 
 /** Version written to settings.json; bumped when defaults need a one-time migration. */
@@ -123,6 +130,11 @@ export function parseSettings(raw: unknown): EditorSettings {
       : d.dbQueryTimeoutMs;
   const bool = (key: keyof EditorSettings): boolean =>
     typeof data[key] === "boolean" ? (data[key] as boolean) : (d[key] as boolean);
+  const gitPullMode =
+    typeof data.gitPullMode === "string" &&
+    (GIT_PULL_MODES as readonly string[]).includes(data.gitPullMode)
+      ? (data.gitPullMode as GitPullMode)
+      : d.gitPullMode;
   return {
     theme,
     fontSize,
@@ -140,6 +152,7 @@ export function parseSettings(raw: unknown): EditorSettings {
     dbAllowWrite: bool("dbAllowWrite"),
     dbMaxRows,
     dbQueryTimeoutMs,
+    gitPullMode,
   };
 }
 

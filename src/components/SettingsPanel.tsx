@@ -479,6 +479,32 @@ export function SettingsPanel() {
           {checkbox("显示隐藏文件", "showHidden")}
 
           <p className="mt-3 border-t border-line pt-2 pb-0.5 text-[11px] font-semibold tracking-wider text-muted uppercase">
+            Git
+          </p>
+          <label className="flex items-center justify-between gap-4 py-1.5 text-[12px] text-muted">
+            <span>拉取策略</span>
+            <select
+              aria-label="拉取策略"
+              data-testid="settings-git-pull-mode"
+              value={settings.gitPullMode}
+              onChange={(e) =>
+                void updateSettings({
+                  gitPullMode: e.target.value as EditorSettings["gitPullMode"],
+                })
+              }
+              className="h-7 w-44 rounded border border-line bg-bg px-2 text-[12px] text-ink outline-none focus:border-accent/70"
+            >
+              <option value="auto">自动（跟随 Git 配置）</option>
+              <option value="ff-only">仅快进（ff-only）</option>
+              <option value="merge">合并（merge）</option>
+              <option value="rebase">变基（rebase）</option>
+            </select>
+          </label>
+          <p className="pb-1 text-[11px] leading-relaxed text-muted/80">
+            自动模式优先遵循 pull.rebase / pull.ff 配置；本地与远端分叉时会弹窗让你选择变基或合并。
+          </p>
+
+          <p className="mt-3 border-t border-line pt-2 pb-0.5 text-[11px] font-semibold tracking-wider text-muted uppercase">
             数据库
           </p>
           <div className="pb-1 text-[11px] leading-relaxed text-muted/80">

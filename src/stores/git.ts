@@ -40,6 +40,7 @@ import {
   type GitOperationEvent,
   type GitOutputEntry,
   type GitProgress,
+  type GitPullResult,
   type GitRepoStatus,
   type GitWorktree,
 } from "../lib/tauri";
@@ -157,7 +158,7 @@ interface GitState {
   renameBranch: (repo: string, oldName: string, newName: string) => Promise<boolean>;
   deleteBranch: (repo: string, name: string, force: boolean) => Promise<boolean>;
   fetch: (repo: string) => Promise<boolean>;
-  pull: (repo: string) => Promise<boolean>;
+  pull: (repo: string, strategy?: string) => Promise<GitPullResult | null>;
   push: (repo: string) => Promise<boolean>;
   abortOperation: (repo: string) => Promise<boolean>;
   openOutput: (focusId?: number | null) => void;
@@ -195,6 +196,45 @@ export function baseName(path: string): string {
 export function dirName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts.length > 1 ? parts.slice(0, -1).join("/") : "";
+}
+
+const OPERATION_LABELS: Record<string, string> = {
+  fetch: "获取中",
+  pull: "拉取中",
+  push: "推送中",
+  checkout: "切换分支中",
+  merge: "合并中",
+  "worktree-add": "新建工作树中",
+  "worktree-remove": "移除工作树中",
+  "worktree-prune": "清理工作树中",
+  "branch-create": "新建分支中",
+  "branch-rename": "重命名分支中",
+  "branch-delete": "删除分支中",
+  commit: "提交中",
+  stage: "暂存中",
+  unstage: "取消暂存中",
+  discard: "丢弃更改中",
+  abort: "放弃操作中",
+  apply: "应用补丁中",
+};
+
+export function gitOperationLabel(op: string): string {
+  return OPERATION_LABELS[op] ?? `${op}…`;
+}
+
+/** Short status-bar / button text for a running queue operation, e.g. 「拉取中 45%」. */
+export function gitOperationStatus(
+  op: RunningGitOperation | null,
+  repo?: string | null,
+): string | null {
+  if (!op) return null;
+  if (repo && normPath(op.repo) !== normPath(repo)) return null;
+  const label = gitOperationLabel(op.op);
+  if (op.progress?.percent != null) {
+    return `${label} ${op.progress.percent}%`;
+  }
+  if (op.text) return `${label} · ${op.text}`;
+  return label;
 }
 
 function notifyFailure(label: string, err: unknown, key?: string) {
@@ -689,18 +729,35 @@ export const useGit = create<GitState>((set, get) => {
       });
     },
 
-    async pull(repo) {
-      return op("拉取中", async () => {
-        try {
-          const msg = await gitPull(repo);
-          await Promise.all([refreshRepo(repo), get().refreshLog(repo), get().loadBranches(repo)]);
-          return msg;
-        } catch (err) {
-          // Even a failed pull (e.g. merge conflicts) changes the worktree: refresh so conflicts are listed.
-          await Promise.all([refreshRepo(repo), get().refreshLog(repo), get().loadBranches(repo)]);
-          throw err;
+    async pull(repo, strategy = "auto") {
+      set({ busy: gitOperationLabel("pull") });
+      try {
+        const result = await gitPull(repo, strategy);
+        await Promise.all([refreshRepo(repo), get().refreshLog(repo), get().loadBranches(repo)]);
+        set((s) => ({ diffVersion: s.diffVersion + 1 }));
+        if (result.status === "up_to_date") {
+          notify.info(result.message);
+        } else if (result.status === "conflict") {
+          notify.error(result.message, {
+            description:
+              result.conflicted.length > 0
+                ? `冲突文件：${result.conflicted.join("、")}`
+                : undefined,
+            detail: result.detail || undefined,
+            key: `git-pull-conflict-${repo}`,
+          });
+        } else if (result.status !== "diverged") {
+          notify.success(result.message);
         }
-      });
+        return result;
+      } catch (err) {
+        // Even a failed pull (e.g. fetch/network error) may leave refs or worktree changed.
+        await Promise.all([refreshRepo(repo), get().refreshLog(repo), get().loadBranches(repo)]);
+        notifyFailure("拉取", err);
+        return null;
+      } finally {
+        set({ busy: null });
+      }
     },
 
     async push(repo) {

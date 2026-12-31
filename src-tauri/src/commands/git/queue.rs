@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -144,27 +143,60 @@ pub struct WriteContext {
 }
 
 impl WriteContext {
-    pub fn run_ok(&self, args: &[&str], action: &str) -> Result<cmd::GitOutput, GitError> {
-        let target = StreamTarget {
+    fn target(&self) -> StreamTarget {
+        StreamTarget {
             state: self.state.clone(),
             repo: self.repo.clone(),
             op: self.op.clone(),
             id: self.id.clone(),
-        };
-        cmd::run_ok_stream(&self.state, &self.repo, args, action, target)
+        }
     }
 
-    pub fn emit_progress_text(&self, text: impl Into<String>) {
-        self.state.emit_operation(&GitOperationEvent {
-            id: self.id.clone(),
-            repo: self.repo.clone(),
-            op: self.op.clone(),
-            phase: "progress".to_string(),
-            progress: None,
-            text: Some(text.into()),
-            queued: None,
-            error: None,
-        });
+    pub fn run_in(&self, dir: &str, args: &[&str]) -> Result<cmd::GitOutput, GitError> {
+        cmd::run_raw(
+            Some(&self.state),
+            dir,
+            args,
+            false,
+            None,
+            Some(self.target()),
+        )
+    }
+
+    pub fn run_ok_in(
+        &self,
+        dir: &str,
+        args: &[&str],
+        action: &str,
+    ) -> Result<cmd::GitOutput, GitError> {
+        let out = self.run_in(dir, args)?;
+        if out.ok {
+            return Ok(out);
+        }
+        Err(cmd::classify_failure(action, &out))
+    }
+
+    pub fn run(&self, args: &[&str]) -> Result<cmd::GitOutput, GitError> {
+        self.run_in(&self.repo, args)
+    }
+
+    pub fn run_ok(&self, args: &[&str], action: &str) -> Result<cmd::GitOutput, GitError> {
+        self.run_ok_in(&self.repo, args, action)
+    }
+
+    pub fn run_with_stdin(
+        &self,
+        args: &[&str],
+        stdin_text: &str,
+    ) -> Result<cmd::GitOutput, GitError> {
+        cmd::run_raw(
+            Some(&self.state),
+            &self.repo,
+            args,
+            false,
+            Some(stdin_text),
+            None,
+        )
     }
 }
 
@@ -261,17 +293,6 @@ pub fn parse_progress(line: &str) -> Option<GitProgress> {
         text: line.trim().to_string(),
     })
 }
-
-pub fn emit_error_event(state: &GitState, repo: &str, op: &str, err: &GitError) {
-    let _ = state;
-    let _ = repo;
-    let _ = op;
-    let _ = err;
-}
-
-/// Serialize helper for tests / non-Tauri callers.
-#[derive(Debug, Serialize)]
-pub struct Dummy;
 
 #[cfg(test)]
 mod tests {

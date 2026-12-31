@@ -5,7 +5,7 @@ import { BranchCopyMenu } from "./BranchCopyMenu";
 import { UiIcon } from "./icons";
 import { languageLabel } from "../lib/languages";
 import { activeRootOf } from "../lib/project";
-import { repoForPath, useGit } from "../stores/git";
+import { gitOperationStatus, repoForPath, useGit } from "../stores/git";
 import { useWorkspace } from "../stores/workspace";
 
 const ENCODING_LABELS: Record<string, string> = {
@@ -30,6 +30,7 @@ export function StatusBar() {
   const rootRepos = useGit((s) => s.rootRepos);
   const activeRepo = useGit((s) => s.activeRepo);
   const gitBusy = useGit((s) => s.busy);
+  const gitOperation = useGit((s) => s.operation);
 
   const [copyMenu, setCopyMenu] = useState<{ x: number; y: number } | null>(null);
   const closeCopyMenu = useCallback(() => setCopyMenu(null), []);
@@ -56,6 +57,7 @@ export function StatusBar() {
       ]).size
     : 0;
 
+  const operationStatus = gitOperationStatus(gitOperation, repoKey);
   const worktreeName = repo
     ? (repoKey ?? repo.root ?? "").split(/[\\/]/).filter(Boolean).pop() ?? ""
     : "";
@@ -177,6 +179,16 @@ export function StatusBar() {
                 {changeCount > 0 ? `${changeCount} 个更改` : "无更改"}
               </span>
             </button>
+            {operationStatus && (
+              <span
+                data-testid="git-operation-status"
+                title={gitOperation?.progress?.text ?? operationStatus}
+                className="flex max-w-48 items-center gap-1 truncate rounded bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent-2"
+              >
+                <span className="h-2.5 w-2.5 shrink-0 animate-spin rounded-full border border-accent/30 border-t-accent" />
+                <span className="truncate">{operationStatus}</span>
+              </span>
+            )}
             {changeCount > 0 && (
               <button
                 type="button"

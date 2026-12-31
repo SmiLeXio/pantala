@@ -412,6 +412,7 @@ export const gitFilePair = (repo: string, path: string, mode: GitDiffMode, rev?:
 
 export const gitFetch = (repo: string) => invoke<string>("git_fetch", { repo });
 
-export const gitPull = (repo: string) => invoke<string>("git_pull", { repo });
+export const gitPull = (repo: string, strategy?: string) =>
+  invoke<GitPullResult>("git_pull", { repo, strategy: strategy ?? null });
 
 export const gitPush = (repo: string) => invoke<string>("git_push", { repo });
