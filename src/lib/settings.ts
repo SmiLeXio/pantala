@@ -8,6 +8,12 @@ export const GIT_PULL_MODES: readonly GitPullMode[] = ["auto", "ff-only", "merge
 
 export type CursorStyle = "blink" | "smooth" | "phase" | "expand" | "solid";
 
+export type MarkdownSplitPosition = "right" | "left" | "top" | "bottom";
+export type MarkdownWidth = "standard" | "wide" | "full";
+
+export const MARKDOWN_SPLIT_POSITIONS: readonly MarkdownSplitPosition[] = ["right", "left", "top", "bottom"];
+export const MARKDOWN_WIDTHS: readonly MarkdownWidth[] = ["standard", "wide", "full"];
+
 export const CURSOR_STYLES: readonly CursorStyle[] = [
   "blink",
   "smooth",
@@ -56,6 +62,7 @@ export const MODULE_DESCRIPTIONS: Record<ModuleKey, string> = {
 export type SettingsCategory =
   | "appearance"
   | "editor"
+  | "markdown"
   | "files"
   | "git"
   | "terminal"
@@ -92,6 +99,38 @@ export interface EditorSettings {
   gitPullMode: GitPullMode;
   /** Terminal font size in pixels. */
   terminalFontSize: number;
+  /** Position of the rendered preview relative to the source in Markdown split mode. */
+  markdownSplitPosition: MarkdownSplitPosition;
+  /** Body font family in Markdown reading view; empty = follow UI font. */
+  markdownFontFamily: string;
+  /** Body font size in the Markdown reading view (px). */
+  markdownFontSize: number;
+  /** Document width in the Markdown reading view. */
+  markdownWidth: MarkdownWidth;
+  /** Wrap wide tables to the body width, falling back to horizontal scroll inside the table. */
+  markdownTableFit: boolean;
+  /** Dim everything except the active block in Markdown focus mode (F8). */
+  markdownFocusMode: boolean;
+  /** Keep the active block vertically centered in Markdown focus mode (F9). */
+  markdownTypewriterMode: boolean;
+  /** Allow loading remote http(s) images in Markdown previews. */
+  markdownRemoteImages: boolean;
+  /** Show the floating inline formatting toolbar when text is selected. */
+  markdownFormatToolbar: boolean;
+  /** Enable Markdown writing shortcuts (Ctrl+B / I / 1-6 etc). */
+  markdownWritingShortcuts: boolean;
+  /** Floating outline (TOC) beside the Markdown preview. */
+  markdownToc: boolean;
+  /** Show source line numbers beside blocks in Markdown focus mode. */
+  markdownLineNumbers: boolean;
+  /** Treat single newlines as hard line breaks. */
+  markdownStrictLineBreaks: boolean;
+  /** Render YAML front matter as a vertical property list. */
+  markdownFrontMatterVertical: boolean;
+  /** Prefix rendered headings with hierarchical numbers. */
+  markdownHeadingNumbers: boolean;
+  /** Directory template for pasted images (`${filename}`, `${date}` supported). */
+  markdownImageDirTemplate: string;
   /** Per-command overrides for the keybinding registry (missing = default). */
   keybindings: KeybindingsMap;
   /** Feature modules that can be turned on or off from onboarding / settings. */
@@ -122,6 +161,22 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   dbQueryTimeoutMs: 30000,
   gitPullMode: "auto",
   terminalFontSize: 13,
+  markdownSplitPosition: "right",
+  markdownFontFamily: "",
+  markdownFontSize: 15,
+  markdownWidth: "standard",
+  markdownTableFit: true,
+  markdownFocusMode: false,
+  markdownTypewriterMode: false,
+  markdownRemoteImages: true,
+  markdownFormatToolbar: true,
+  markdownWritingShortcuts: true,
+  markdownToc: false,
+  markdownLineNumbers: false,
+  markdownStrictLineBreaks: false,
+  markdownFrontMatterVertical: false,
+  markdownHeadingNumbers: false,
+  markdownImageDirTemplate: "${filename}.assets",
   keybindings: {},
   modules: { ...DEFAULT_MODULES },
   onboarded: false,
@@ -199,6 +254,26 @@ export function parseSettings(raw: unknown): EditorSettings {
     typeof data.terminalFontSize === "number" && Number.isFinite(data.terminalFontSize)
       ? clamp(Math.round(data.terminalFontSize), 10, 24)
       : d.terminalFontSize;
+  const markdownSplitPosition =
+    typeof data.markdownSplitPosition === "string" &&
+    (MARKDOWN_SPLIT_POSITIONS as readonly string[]).includes(data.markdownSplitPosition)
+      ? (data.markdownSplitPosition as MarkdownSplitPosition)
+      : d.markdownSplitPosition;
+  const markdownFontFamily =
+    typeof data.markdownFontFamily === "string" ? data.markdownFontFamily.trim() : d.markdownFontFamily;
+  const markdownFontSize =
+    typeof data.markdownFontSize === "number" && Number.isFinite(data.markdownFontSize)
+      ? clamp(Math.round(data.markdownFontSize), 12, 32)
+      : d.markdownFontSize;
+  const markdownWidth =
+    typeof data.markdownWidth === "string" &&
+    (MARKDOWN_WIDTHS as readonly string[]).includes(data.markdownWidth)
+      ? (data.markdownWidth as MarkdownWidth)
+      : d.markdownWidth;
+  const markdownImageDirTemplate =
+    typeof data.markdownImageDirTemplate === "string" && data.markdownImageDirTemplate.trim()
+      ? data.markdownImageDirTemplate.trim()
+      : d.markdownImageDirTemplate;
   const keybindings: KeybindingsMap = {};
   if (data.keybindings && typeof data.keybindings === "object" && !Array.isArray(data.keybindings)) {
     for (const [id, value] of Object.entries(data.keybindings as Record<string, unknown>)) {
@@ -236,6 +311,22 @@ export function parseSettings(raw: unknown): EditorSettings {
     dbQueryTimeoutMs,
     gitPullMode,
     terminalFontSize,
+    markdownSplitPosition,
+    markdownFontFamily,
+    markdownFontSize,
+    markdownWidth,
+    markdownTableFit: bool("markdownTableFit"),
+    markdownFocusMode: bool("markdownFocusMode"),
+    markdownTypewriterMode: bool("markdownTypewriterMode"),
+    markdownRemoteImages: bool("markdownRemoteImages"),
+    markdownFormatToolbar: bool("markdownFormatToolbar"),
+    markdownWritingShortcuts: bool("markdownWritingShortcuts"),
+    markdownToc: bool("markdownToc"),
+    markdownLineNumbers: bool("markdownLineNumbers"),
+    markdownStrictLineBreaks: bool("markdownStrictLineBreaks"),
+    markdownFrontMatterVertical: bool("markdownFrontMatterVertical"),
+    markdownHeadingNumbers: bool("markdownHeadingNumbers"),
+    markdownImageDirTemplate,
     keybindings,
     modules,
     onboarded,

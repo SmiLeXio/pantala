@@ -12,8 +12,8 @@ use commands::db::{
 };
 
 use commands::fs::{
-    app_version, create_dir, create_file, delete_path, list_dir, open_external_url, read_file,
-    rename_path, reveal_in_explorer, settings_path, write_file_atomic,
+    app_version, create_dir, create_file, delete_path, list_dir, open_external_url, read_binary_file,
+    read_file, rename_path, reveal_in_explorer, settings_path, write_binary_file, write_file_atomic,
 };
 use commands::git::{
     git_abort_operation, git_apply_patch, git_branches, git_change_stats, git_checkout, git_commit,
@@ -50,6 +50,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_dir,
             read_file,
+            read_binary_file,
+            write_binary_file,
             db_connections_load,
             db_connection_save,
             db_connection_delete,

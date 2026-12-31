@@ -9,12 +9,13 @@
  */
 
 import type { KeybindingsMap } from "./settings";
+import { isMarkdownPath } from "./languages";
 import { notify } from "./notify";
 import { useGit } from "../stores/git";
 import { useSearch } from "../stores/search";
 import { useWorkspace } from "../stores/workspace";
 
-export type KeybindingScope = "global" | "editor";
+export type KeybindingScope = "global" | "editor" | "markdown";
 
 export interface KeybindingDef {
   id: string;
@@ -28,7 +29,7 @@ export interface KeybindingDef {
   note?: string;
 }
 
-export const KEYBINDING_GROUPS = ["文件", "导航与面板", "编辑", "布局与 Git"] as const;
+export const KEYBINDING_GROUPS = ["文件", "导航与面板", "编辑", "布局与 Git", "Markdown"] as const;
 
 export const KEYBINDINGS: KeybindingDef[] = [
   // 文件
@@ -68,7 +69,34 @@ export const KEYBINDINGS: KeybindingDef[] = [
   { id: "git.submit", group: "布局与 Git", label: "在提交信息框中提交", defaultKeys: ["Ctrl+Enter"], scope: "global", allowUser: false, note: "在 Git 提交信息框内生效" },
   { id: "global.closeOverlay", group: "布局与 Git", label: "关闭对话框 / 差异视图 / 审阅模式", defaultKeys: ["Esc"], scope: "global", allowUser: false, note: "由各对话框处理，暂不支持自定义" },
   { id: "dev.perfPanel", group: "布局与 Git", label: "性能面板（?perf）", defaultKeys: ["F2"], scope: "global", allowUser: true },
-];
+  // Markdown 模式与写作
+  { id: "markdown.mode.code", group: "Markdown", label: "Markdown：代码模式", defaultKeys: ["Shift+Alt+1"], scope: "markdown", allowUser: true },
+  { id: "markdown.mode.split", group: "Markdown", label: "Markdown：分栏模式", defaultKeys: ["Shift+Alt+2"], scope: "markdown", allowUser: true },
+  { id: "markdown.mode.focus", group: "Markdown", label: "Markdown：聚焦模式", defaultKeys: ["Shift+Alt+3"], scope: "markdown", allowUser: true },
+  { id: "markdown.bold", group: "Markdown", label: "写作：粗体", defaultKeys: ["Ctrl+B"], scope: "markdown", allowUser: true },
+  { id: "markdown.italic", group: "Markdown", label: "写作：斜体", defaultKeys: ["Ctrl+I"], scope: "markdown", allowUser: true },
+  { id: "markdown.inlineCode", group: "Markdown", label: "写作：行内代码", defaultKeys: ["Ctrl+Shift+C"], scope: "markdown", allowUser: true },
+  { id: "markdown.strikethrough", group: "Markdown", label: "写作：删除线", defaultKeys: ["Ctrl+Shift+S"], scope: "markdown", allowUser: true },
+  { id: "markdown.link", group: "Markdown", label: "写作：插入链接", defaultKeys: ["Ctrl+K"], scope: "markdown", allowUser: true },
+  { id: "markdown.h1", group: "Markdown", label: "写作：一级标题", defaultKeys: ["Ctrl+1"], scope: "markdown", allowUser: true },
+  { id: "markdown.h2", group: "Markdown", label: "写作：二级标题", defaultKeys: ["Ctrl+2"], scope: "markdown", allowUser: true },
+  { id: "markdown.h3", group: "Markdown", label: "写作：三级标题", defaultKeys: ["Ctrl+3"], scope: "markdown", allowUser: true },
+  { id: "markdown.h4", group: "Markdown", label: "写作：四级标题", defaultKeys: ["Ctrl+4"], scope: "markdown", allowUser: true },
+  { id: "markdown.h5", group: "Markdown", label: "写作：五级标题", defaultKeys: ["Ctrl+5"], scope: "markdown", allowUser: true },
+  { id: "markdown.h6", group: "Markdown", label: "写作：六级标题", defaultKeys: ["Ctrl+6"], scope: "markdown", allowUser: true },
+  { id: "markdown.paragraph", group: "Markdown", label: "写作：正文段落", defaultKeys: ["Ctrl+0"], scope: "markdown", allowUser: true },
+  { id: "markdown.table", group: "Markdown", label: "写作：插入表格", defaultKeys: ["Ctrl+T"], scope: "markdown", allowUser: true },
+  { id: "markdown.codeBlock", group: "Markdown", label: "写作：代码块", defaultKeys: ["Ctrl+Shift+K"], scope: "markdown", allowUser: true },
+  { id: "markdown.mathBlock", group: "Markdown", label: "写作：公式块", defaultKeys: ["Ctrl+Shift+M"], scope: "markdown", allowUser: true },
+  { id: "markdown.quote", group: "Markdown", label: "写作：切换引用", defaultKeys: ["Ctrl+Shift+Q"], scope: "markdown", allowUser: true },
+  { id: "markdown.ol", group: "Markdown", label: "写作：有序列表", defaultKeys: ["Ctrl+Shift+]"], scope: "markdown", allowUser: true },
+  { id: "markdown.ul", group: "Markdown", label: "写作：无序列表", defaultKeys: ["Ctrl+Shift+["], scope: "markdown", allowUser: true },
+  { id: "markdown.task", group: "Markdown", label: "写作：任务列表", defaultKeys: ["Alt+X"], scope: "markdown", allowUser: true },
+  { id: "markdown.image", group: "Markdown", label: "写作：插入图片", defaultKeys: ["Ctrl+Shift+I"], scope: "markdown", allowUser: true },
+  { id: "markdown.toggleFocus", group: "Markdown", label: "写作：切换专注模式", defaultKeys: ["F8"], scope: "markdown", allowUser: true },
+  { id: "markdown.toggleTypewriter", group: "Markdown", label: "写作：切换打字机模式", defaultKeys: ["F9"], scope: "markdown", allowUser: true },
+]
+
 
 const DEF_BY_ID = new Map(KEYBINDINGS.map((def) => [def.id, def]));
 
@@ -265,6 +293,35 @@ const GLOBAL_DISPATCH_IDS = new Set([
   "dev.perfPanel",
 ]);
 
+const MARKDOWN_GLOBAL_IDS = new Set([
+  "markdown.mode.code",
+  "markdown.mode.split",
+  "markdown.mode.focus",
+  "markdown.toggleFocus",
+  "markdown.toggleTypewriter",
+]);
+
+function runMarkdownGlobalCommand(commandId: string, tabId: string): void {
+  const ws = useWorkspace.getState();
+  switch (commandId) {
+    case "markdown.mode.code":
+      ws.setMarkdownMode(tabId, "source");
+      break;
+    case "markdown.mode.split":
+      ws.setMarkdownMode(tabId, "split");
+      break;
+    case "markdown.mode.focus":
+      ws.setMarkdownMode(tabId, "read");
+      break;
+    case "markdown.toggleFocus":
+      void ws.updateSettings({ markdownFocusMode: !ws.settings.markdownFocusMode });
+      break;
+    case "markdown.toggleTypewriter":
+      void ws.updateSettings({ markdownTypewriterMode: !ws.settings.markdownTypewriterMode });
+      break;
+  }
+}
+
 function cycleTab(dir: 1 | -1): void {
   const store = useWorkspace.getState();
   const paneTabs = store.tabs.filter((t) => t.pane === store.activePane);
@@ -410,6 +467,22 @@ export function handleGlobalKeyDown(e: KeyboardEvent): boolean {
     ws.pendingCloseTabId
   ) {
     return false;
+  }
+
+  // Markdown mode shortcuts (and F8/F9) work globally while a Markdown tab is active;
+  // writing shortcuts in source/focus mode are handled by the editor surfaces first.
+  if (!ws.dbWorkspaceOpen) {
+    const activeTab = ws.tabs.find((tab) => tab.id === ws.activeTabId);
+    if (activeTab && isMarkdownPath(activeTab.path)) {
+      for (const def of KEYBINDINGS) {
+        if (def.scope !== "markdown") continue;
+        if (!MARKDOWN_GLOBAL_IDS.has(def.id)) continue;
+        if (!effectiveKeys(def, ws.settings.keybindings).includes(combo)) continue;
+        e.preventDefault();
+        runMarkdownGlobalCommand(def.id, activeTab.id);
+        return true;
+      }
+    }
   }
 
   const allowedInDb = new Set(["view.toggleSidebar", "settings.open", "view.toggleTerminal"]);

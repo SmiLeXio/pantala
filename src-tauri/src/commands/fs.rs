@@ -561,3 +561,32 @@ pub fn open_external_url(url: String) -> Result<(), AppError> {
     }
     Ok(())
 }
+
+/// Read raw bytes (used by Markdown previews for local images). Capped to keep
+/// an accidental huge file from blocking the IPC channel.
+#[tauri::command]
+pub fn read_binary_file(path: String) -> Result<Vec<u8>, AppError> {
+    const MAX_BYTES: u64 = 32 * 1024 * 1024;
+    let p = PathBuf::from(&path);
+    let meta = fs::metadata(&p).map_err(|e| AppError::io("读取文件", &p, e))?;
+    if meta.len() > MAX_BYTES {
+        return Err(AppError::new(
+            "FS.TOO_LARGE",
+            format!("文件过大（上限 32 MB）：{}", p.display()),
+        ));
+    }
+    fs::read(&p).map_err(|e| AppError::io("读取文件", &p, e))
+}
+
+/// Write raw bytes, creating parent directories as needed (pasted Markdown images).
+#[tauri::command]
+pub fn write_binary_file(path: String, data: Vec<u8>) -> Result<(), AppError> {
+    let p = PathBuf::from(&path);
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).map_err(|e| AppError::io("创建目录", parent, e))?;
+    }
+    let mut file = fs::File::create(&p).map_err(|e| AppError::io("写入文件", &p, e))?;
+    file.write_all(&data)
+        .map_err(|e| AppError::io("写入文件", &p, e))?;
+    Ok(())
+}

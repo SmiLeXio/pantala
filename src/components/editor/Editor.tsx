@@ -3,6 +3,7 @@ import {
   Compartment,
   EditorSelection,
   EditorState,
+  Prec,
   type Extension,
 } from "@codemirror/state";
 import {
@@ -33,8 +34,18 @@ import {
 } from "@codemirror/language";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
+import { EyeIcon, SourceCodeIcon, SquareSplitHorizontalIcon } from "@hugeicons/core-free-icons";
 
+import { SegmentedIconControl } from "../SegmentedIconControl";
 import { editorKeymapBindings } from "../../lib/keybindings";
+import {
+  filterSlashCommands,
+  handleMarkdownSourceKeyDown,
+  type SlashCommand,
+} from "../../lib/markdownCommands";
+import { imageFilesFromDataTransfer, savePastedImageFile } from "../../lib/markdownFiles";
+import { formatError } from "../../lib/tauri";
+import { notify } from "../../lib/notify";
 import { columnSelection } from "../../lib/columnSelection";
 import { cursors } from "../../lib/cursors";
 import {
@@ -300,6 +311,64 @@ function handleUpdate(update: ViewUpdate) {
   notifyTabChange(tabId);
 }
 
+function markdownExtensions(path: string): Extension[] {
+  return [
+    Prec.highest(
+      EditorView.domEventHandlers({
+        keydown: (event, view) => handleMarkdownSourceKeyDown(event, view),
+        paste: (event, view) => {
+          const files = imageFilesFromDataTransfer(event.clipboardData);
+          if (files.length === 0) return false;
+          event.preventDefault();
+          const template = useWorkspace.getState().settings.markdownImageDirTemplate;
+          void (async () => {
+            for (const file of files) {
+              try {
+                const { relPath } = await savePastedImageFile(file, path, template);
+                const sel = view.state.selection.main;
+                const insert = `![${file.name || "image"}](${relPath})`;
+                view.dispatch({
+                  changes: { from: sel.from, to: sel.to, insert },
+                  selection: { anchor: sel.from + insert.length },
+                  userEvent: "input",
+                });
+              } catch (err) {
+                notify.error("粘贴图片失败", { description: formatError(err) });
+              }
+            }
+            view.focus();
+          })();
+          return true;
+        },
+      }),
+    ),
+  ];
+}
+
+const MARKDOWN_MODE_ITEMS = [
+  {
+    id: "source",
+    label: "代码",
+    title: "代码模式：仅显示源码（Shift+Alt+1）",
+    icon: SourceCodeIcon,
+    testId: "markdown-mode-source",
+  },
+  {
+    id: "split",
+    label: "分栏",
+    title: "分栏模式：源码与预览并排（Shift+Alt+2）",
+    icon: SquareSplitHorizontalIcon,
+    testId: "markdown-mode-split",
+  },
+  {
+    id: "read",
+    label: "聚焦",
+    title: "聚焦模式：可编辑实时预览（Shift+Alt+3）",
+    icon: EyeIcon,
+    testId: "markdown-mode-read",
+  },
+] as const;
+
 function baseExtensions(settings: EditorSettings, dark: boolean, path?: string): Extension[] {
   return [
     EditorState.allowMultipleSelections.of(true),
@@ -326,6 +395,7 @@ function baseExtensions(settings: EditorSettings, dark: boolean, path?: string):
       indentWithTab,
     ]),
     languageSlot.of([]),
+    ...(path && isMarkdownPath(path) ? markdownExtensions(path) : []),
     ...(isPackageJsonPath(path) && path ? [packageScriptRunner(path)] : []),
   ];
 }
@@ -387,6 +457,7 @@ const CLOSED_FIND: FindState = {
 
 export function Editor({ paneId }: { paneId: PaneId }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const settings = useWorkspace((s) => s.settings);
   const paneTabId = useWorkspace((s) => s.paneActive[paneId]);
@@ -416,6 +487,9 @@ export function Editor({ paneId }: { paneId: PaneId }) {
 
   const [find, setFind] = useState<FindState>(CLOSED_FIND);
   const [smoothCursorDim, setSmoothCursorDim] = useState(false);
+  const [slash, setSlash] = useState<{ query: string; index: number; x: number; y: number } | null>(null);
+  const slashRef = useRef(slash);
+  slashRef.current = slash;
   const findRef = useRef(find);
   findRef.current = find;
   const settingsRef = useRef(settings);
@@ -652,6 +726,64 @@ export function Editor({ paneId }: { paneId: PaneId }) {
     view.dispatch({ changes: { from: 0, to: current.length, insert: markdownContent } });
   }, [isMarkdown, activeMarkdownMode, markdownContent, paneTabId]);
 
+  // Slash command menu for Markdown source / split modes.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !isMarkdown || activeMarkdownMode === "read") {
+      setSlash(null);
+      return;
+    }
+    const update = () => {
+      const sel = view.state.selection.main;
+      if (!sel.empty) {
+        setSlash(null);
+        return;
+      }
+      const line = view.state.doc.lineAt(sel.head);
+      const before = view.state.sliceDoc(line.from, sel.head);
+      const match = /(?:^|\s)\/([\p{L}\p{N}_-]*)$/u.exec(before);
+      if (!match) {
+        setSlash(null);
+        return;
+      }
+      const coords = view.coordsAtPos(sel.head);
+      const host = wrapperRef.current?.getBoundingClientRect();
+      if (!coords || !host) return;
+      const query = match[1];
+      setSlash((prev) => ({
+        query,
+        index: prev && prev.query === query ? prev.index : 0,
+        x: Math.max(8, coords.left - host.left),
+        y: coords.bottom - host.top + 6,
+      }));
+    };
+    view.contentDOM.addEventListener("keyup", update);
+    view.contentDOM.addEventListener("mouseup", update);
+    view.contentDOM.addEventListener("input", update);
+    return () => {
+      view.contentDOM.removeEventListener("keyup", update);
+      view.contentDOM.removeEventListener("mouseup", update);
+      view.contentDOM.removeEventListener("input", update);
+      setSlash(null);
+    };
+  }, [isMarkdown, activeMarkdownMode, paneTabId]);
+
+  const chooseSourceSlash = (item: SlashCommand) => {
+    const view = viewRef.current;
+    const current = slashRef.current;
+    if (!view || !current) return;
+    setSlash(null);
+    const sel = view.state.selection.main;
+    const start = Math.max(0, sel.from - (current.query.length + 1));
+    const cursor = item.cursor ?? item.insert.length;
+    view.dispatch({
+      changes: { from: start, to: sel.to, insert: item.insert },
+      selection: { anchor: start + cursor },
+      userEvent: "input",
+    });
+    view.focus();
+  };
+
   const closeFind = () => {
     setFind((f) => ({ ...f, open: false }));
     const view = viewRef.current;
@@ -667,6 +799,7 @@ export function Editor({ paneId }: { paneId: PaneId }) {
 
   return (
     <div
+      ref={wrapperRef}
       className={`pantala-editor relative h-full min-h-0 w-full flex-1 ${
         smoothCursorDim ? "pantala-cursor-smooth-dim" : ""
       }`}
@@ -674,12 +807,62 @@ export function Editor({ paneId }: { paneId: PaneId }) {
       data-smooth-caret={settings.cursorSmoothCaretAnimation ? "true" : "false"}
       data-testid="editor-pane"
       style={wrapperStyle}
+      onKeyDownCapture={(e) => {
+        const current = slashRef.current;
+        if (!current || !isMarkdown || !paneTabId) return;
+        const items = filterSlashCommands(current.query);
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          e.stopPropagation();
+          setSlash({ ...current, index: (current.index + 1) % Math.max(1, items.length) });
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          e.stopPropagation();
+          setSlash({
+            ...current,
+            index: (current.index - 1 + Math.max(1, items.length)) % Math.max(1, items.length),
+          });
+        } else if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          e.stopPropagation();
+          const item = items[current.index] ?? items[0];
+          if (item) chooseSourceSlash(item);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          setSlash(null);
+        }
+      }}
       onMouseDownCapture={() => {
         const store = useWorkspace.getState();
         if (store.activePane !== paneId) store.setActivePane(paneId);
       }}
     >
-      <div className="flex h-full min-h-0 w-full">
+      <div
+        className={`flex h-full min-h-0 w-full ${
+          settings.markdownSplitPosition === "top" || settings.markdownSplitPosition === "bottom"
+            ? "flex-col"
+            : "flex-row"
+        }`}
+      >
+        {isMarkdown &&
+          activeMarkdownMode === "split" &&
+          (settings.markdownSplitPosition === "left" || settings.markdownSplitPosition === "top") && (
+            <div
+              className={`h-full min-h-0 min-w-0 flex-1 ${
+                settings.markdownSplitPosition === "left" ? "border-r" : "border-b"
+              } border-line`}
+              data-testid="markdown-split-view"
+            >
+              <MarkdownPreview
+                content={markdownContent ?? ""}
+                mode="split"
+                settings={settings}
+                tabId={paneTabId ?? undefined}
+                tabPath={markdownPath ?? undefined}
+              />
+            </div>
+          )}
         <div
           ref={containerRef}
           className={`min-h-0 overflow-hidden ${
@@ -699,55 +882,63 @@ export function Editor({ paneId }: { paneId: PaneId }) {
               key={paneTabId ?? "focus"}
               content={markdownContent ?? ""}
               mode="read"
+              settings={settings}
+              tabId={paneTabId ?? undefined}
+              tabPath={markdownPath ?? undefined}
               onChange={(next) => {
                 if (paneTabId) updateContent(paneTabId, next);
               }}
             />
           </div>
         )}
-        {isMarkdown && activeMarkdownMode === "split" && (
-          <div
-            className="h-full min-h-0 min-w-0 flex-1 border-l border-line"
-            data-testid="markdown-split-view"
-          >
-            <MarkdownPreview content={markdownContent ?? ""} mode="split" />
-          </div>
-        )}
+        {isMarkdown &&
+          activeMarkdownMode === "split" &&
+          (settings.markdownSplitPosition === "right" || settings.markdownSplitPosition === "bottom") && (
+            <div
+              className={`h-full min-h-0 min-w-0 flex-1 ${
+                settings.markdownSplitPosition === "right" ? "border-l" : "border-t"
+              } border-line`}
+              data-testid="markdown-split-view"
+            >
+              <MarkdownPreview
+                content={markdownContent ?? ""}
+                mode="split"
+                settings={settings}
+                tabId={paneTabId ?? undefined}
+                tabPath={markdownPath ?? undefined}
+              />
+            </div>
+          )}
       </div>
       {isMarkdown && paneTabId && (
+        <SegmentedIconControl
+          items={MARKDOWN_MODE_ITEMS.map((item) => ({ ...item }))}
+          value={activeMarkdownMode}
+          onChange={(id) => setMarkdownMode(paneTabId, id as MarkdownViewMode)}
+          ariaLabel="Markdown 视图模式"
+          testId="markdown-mode-bar"
+          className="absolute top-2 right-3 z-20"
+        />
+      )}
+      {slash && isMarkdown && paneTabId && filterSlashCommands(slash.query).length > 0 && (
         <div
-          role="group"
-          aria-label="Markdown 视图模式"
-          data-testid="markdown-mode-bar"
-          className="absolute top-2 right-3 z-20 flex items-center gap-0.5 rounded-md border border-line bg-panel-2/95 p-0.5 shadow-lg backdrop-blur-sm"
+          className="md-slash-menu"
+          data-testid="markdown-slash-menu"
+          style={{ left: slash.x, top: slash.y }}
+          onMouseDown={(e) => e.preventDefault()}
         >
-          {(
-            [
-              { id: "source", label: "源码", title: "Markdown 源码模式" },
-              { id: "read", label: "聚焦", title: "Markdown 聚焦模式（点击段落直接编辑源码）" },
-              { id: "split", label: "对照", title: "Markdown 对照模式（左源码右预览）" },
-            ] as const
-          ).map((item) => {
-            const selected = activeMarkdownMode === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={selected}
-                aria-label={`Markdown ${item.label}模式`}
-                title={item.title}
-                data-testid={`markdown-mode-${item.id}`}
-                onClick={() => setMarkdownMode(paneTabId, item.id)}
-                className={`h-[22px] rounded px-2 text-[11px] transition-colors ${
-                  selected
-                    ? "bg-accent font-medium text-[#1a1405]"
-                    : "text-muted hover:bg-panel hover:text-ink"
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+          {filterSlashCommands(slash.query).map((item, idx) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`md-slash-item ${idx === slash.index ? "md-slash-item-active" : ""}`}
+              onMouseEnter={() => setSlash({ ...slash, index: idx })}
+              onClick={() => chooseSourceSlash(item)}
+            >
+              <span className="md-slash-label">{item.label}</span>
+              <span className="md-slash-hint">{item.hint}</span>
+            </button>
+          ))}
         </div>
       )}
       {find.open && paneTabId && (

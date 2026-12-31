@@ -8,6 +8,8 @@ export interface MarkdownListItem {
 }
 
 export type MarkdownBlock =
+  | { type: "frontmatter"; text: string; raw: string; startLine: number; endLine: number }
+  | { type: "math"; formula: string; raw: string; startLine: number; endLine: number }
   | { type: "heading"; level: number; text: string; raw: string; startLine: number; endLine: number }
   | { type: "paragraph"; text: string; raw: string; startLine: number; endLine: number }
   | { type: "code"; lang: string; code: string; raw: string; startLine: number; endLine: number }
@@ -38,6 +40,8 @@ export type InlineNode =
   | { type: "strong"; children: InlineNode[] }
   | { type: "em"; children: InlineNode[] }
   | { type: "del"; children: InlineNode[] }
+  | { type: "mark"; children: InlineNode[] }
+  | { type: "math"; text: string }
   | { type: "link"; href: string; title: string | null; children: InlineNode[] }
   | { type: "image"; src: string; alt: string; title: string | null }
   | { type: "break" };
@@ -48,6 +52,13 @@ const HR_RE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const QUOTE_RE = /^ {0,3}> ?(.*)$/;
 const LIST_RE = /^(\s*)([-+*]|\d+[.)])[ \t]+(.*)$/;
 const TASK_RE = /^\[([ xX])\][ \t]+(.*)$/;
+const MATH_FENCE_RE = /^ {0,3}\$\$[ \t]*(.*)$/;
+const FRONTMATTER_RE = /^---[ \t]*$/;
+
+export interface ParseMarkdownOptions {
+  /** Treat single newlines as hard breaks (default: render as soft spaces). */
+  strictLineBreaks?: boolean;
+}
 
 function splitTableRow(line: string): string[] {
   let text = line.trim();
@@ -84,16 +95,77 @@ function isBlockStart(lines: string[], index: number): boolean {
   return false;
 }
 
-export function parseMarkdown(source: string): MarkdownBlock[] {
+export function parseMarkdown(source: string, options: ParseMarkdownOptions = {}): MarkdownBlock[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const blocks: MarkdownBlock[] = [];
   let i = 0;
+
+  // YAML front matter at the very top of the document.
+  if (lines.length > 2 && FRONTMATTER_RE.test(lines[0])) {
+    const close = lines.findIndex((line, idx) => idx > 0 && FRONTMATTER_RE.test(line));
+    if (close > 0) {
+      blocks.push({
+        type: "frontmatter",
+        text: lines.slice(1, close).join("\n"),
+        raw: lines.slice(0, close + 1).join("\n"),
+        startLine: 1,
+        endLine: close + 1,
+      });
+      i = close + 1;
+    }
+  }
 
   while (i < lines.length) {
     const line = lines[i];
     if (!line.trim()) {
       i += 1;
       continue;
+    }
+
+    // Block math ($$ ... $$).
+    const mathFence = MATH_FENCE_RE.exec(line);
+    if (mathFence) {
+      const start = i;
+      const sameLine = mathFence[1].trim();
+      if (sameLine.endsWith("$$") && sameLine.length > 2) {
+        const formula = sameLine.slice(0, -2).trim();
+        i += 1;
+        blocks.push({
+          type: "math",
+          formula,
+          raw: line,
+          startLine: start + 1,
+          endLine: i,
+        });
+        continue;
+      }
+      const inner: string[] = sameLine ? [sameLine] : [];
+      i += 1;
+      let closed = false;
+      while (i < lines.length) {
+        const cur = lines[i].trim();
+        if (cur.endsWith("$$")) {
+          const before = cur.slice(0, -2).trim();
+          if (before) inner.push(before);
+          i += 1;
+          closed = true;
+          break;
+        }
+        inner.push(lines[i]);
+        i += 1;
+      }
+      if (closed) {
+        blocks.push({
+          type: "math",
+          formula: inner.join("\n"),
+          raw: lines.slice(start, i).join("\n"),
+          startLine: start + 1,
+          endLine: i,
+        });
+        continue;
+      }
+      // Unterminated $$ falls back to paragraph parsing.
+      i = start;
     }
 
     // Fenced code block (``` or ~~~).
@@ -159,7 +231,7 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
       }
       blocks.push({
         type: "blockquote",
-        children: parseMarkdown(inner.join("\n")),
+        children: parseMarkdown(inner.join("\n"), options),
         raw: lines.slice(start, i).join("\n"),
         startLine: start + 1,
         endLine: i,
@@ -401,7 +473,7 @@ function tryEmphasis(text: string, i: number): { node: InlineNode; end: number }
   return null;
 }
 
-export function parseInline(text: string): InlineNode[] {
+export function parseInline(text: string, strictLineBreaks = false): InlineNode[] {
   const nodes: InlineNode[] = [];
   let buffer = "";
   const flush = () => {
@@ -422,8 +494,12 @@ export function parseInline(text: string): InlineNode[] {
     }
 
     if (ch === "\n") {
-      flush();
-      nodes.push({ type: "break" });
+      if (strictLineBreaks) {
+        flush();
+        nodes.push({ type: "break" });
+      } else {
+        buffer += " ";
+      }
       i += 1;
       continue;
     }
@@ -474,6 +550,29 @@ export function parseInline(text: string): InlineNode[] {
           children: [{ type: "text", text: auto[1] }],
         });
         i += auto[0].length;
+        continue;
+      }
+    }
+
+    if (ch === "=" && text[i + 1] === "=") {
+      const close = findClosingMarker(text, i + 2, "==");
+      if (close > i + 2) {
+        flush();
+        nodes.push({
+          type: "mark",
+          children: parseInline(text.slice(i + 2, close), strictLineBreaks),
+        });
+        i = close + 2;
+        continue;
+      }
+    }
+
+    if (ch === "$" && text[i + 1] !== "$") {
+      const match = /^\$(?!\$)([^\n$]+?)\$(?!\$)/.exec(text.slice(i));
+      if (match && !/^\s|\s$/.test(match[1])) {
+        flush();
+        nodes.push({ type: "math", text: match[1] });
+        i += match[0].length;
         continue;
       }
     }

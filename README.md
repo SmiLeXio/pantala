@@ -41,7 +41,8 @@
 - 查找替换、多光标、列选择、括号匹配与自动闭合、缩进指南
 - 左右分栏（`Ctrl+\`）、标签页拖拽、固定、批量关闭；预览标签（单击文件树或快速打开临时预览并原地复用，双击 / 编辑 / 保存后固定）；活动标签切换带平滑滑动指示器
 - 光标样式可选：闪烁 / 平滑呼吸 / 相位 / 扩展 / 常亮，配色自动跟随深色与浅色主题；光标平滑插入动画默认开启（可在设置或命令面板关闭）
-- Markdown 聚焦编辑：源码 / 聚焦 / 对照（左侧源码、右侧实时预览）三种模式，每个标签独立记忆；聚焦模式下点击任意段落即可原地编辑 Markdown 源码（`Ctrl+Enter` 或失焦提交、`Esc` 取消）
+- Markdown 图标分段模式：代码 / 分栏 / 聚焦（`Shift+Alt+1/2/3`），每个标签独立记忆，分栏预览位置可在设置中选择右 / 左 / 上 / 下并在聚焦模式恢复阅读位置
+- Markdown 聚焦可编辑实时预览：点击标题 / 段落 / 列表 / 引用 / 代码块 / 表格单元格直接行内编辑（所见即所得）并即时同步同一份源码，支持 Enter 新段落、Backspace 合并、任务框切换与浮动格式工具栏；写作快捷键（`Ctrl+B/I`、`Ctrl+K`、`Ctrl+1…6/0` 等）、`/` 写作命令菜单、KaTeX 公式与 Mermaid 图表按需加载、表格增删行列、代码块复制 / 换行、TOC 目录、行号、专注模式（`F8`）与打字机模式（`F9`）、粘贴截图保存到文档目录；全部 Markdown 显示 / 写作选项集中在「设置 → Markdown」
 - 编辑体验：`package.json` 的 `scripts` 每项上方显示「执行」按钮，点击在项目内嵌终端中运行（根据 `packageManager` 字段或 lockfile 自动选择 npm / pnpm / yarn / bun，运行前自动保存未保存的 `package.json`）
 - 编码自动识别（UTF-8 / UTF-16 / GBK），保存保持原编码与换行符；`Ctrl+S` 原子写入
 
@@ -50,6 +51,7 @@
 - 控件：switch、主题三张预览卡、字号步进与示例预览、光标样式动态预览、字体等宽预览、数字步进 / 滑杆；设置面板按需懒加载
 - 命令面板（`Ctrl+Shift+P`）可直接修改设置：每项生成「设置：xxx」结果，布尔项生成「切换 xxx」命令并即时生效
 - 快捷键注册表：所有快捷键可在「设置 → 快捷键」中搜索、录制改键、解绑、冲突替换与恢复默认，保存到 `settings.json` 的 `keybindings`；`F1` 直接打开快捷键页
+- 全局滚动条自动隐藏：鼠标移入或滚动时显示滑块，静止 1 秒后淡出，不改变滚动条占位宽度
 
 ### 模块与首次设置向导
 - 首次启动（或旧版设置升级后首次启动）在进入编辑器前显示全窗口初始设置页：选择外观（跟随系统 / 浅色 / 深色，即时整页预览）与模块开关（Git / 终端默认开，数据库 / SSH 远程默认关），点「继续」写入 `onboarded: true` 后打开工作区
@@ -136,6 +138,7 @@ pnpm build          # 仅构建前端（tsc + vite build）
 | 应用外壳 | Tauri 2（Rust + 系统 WebView2） |
 | 前端 | React 19 · TypeScript · Vite 6 · Zustand · Tailwind CSS 4 |
 | 编辑器 | CodeMirror 6（语言包按需懒加载） |
+| Markdown | 自研轻量解析器 · KaTeX · Mermaid（后两者按需动态加载） |
 | 图标 | Hugeicons |
 | 终端 | xterm.js · portable-pty |
 | 数据库 | sqlx（MySQL / MariaDB · PostgreSQL · SQLite，精简 feature）· keyring（Windows 凭据管理器）· winreg（读取本机 Navicat 连接） |
@@ -189,6 +192,9 @@ release 构建在 Windows 11 / WebView2 上的实测（目标见 [docs/plan.md](
 | `Ctrl+Shift+E` | 资源管理器 |
 | `Ctrl+Shift+G` | Git 变更 |
 | `Ctrl+Enter` | 提交 |
+| `Shift+Alt+1/2/3` | Markdown 代码 / 分栏 / 聚焦模式 |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+K` | Markdown 粗体 / 斜体 / 链接（Markdown 文件内） |
+| `F8` / `F9` | Markdown 专注模式 / 打字机模式 |
 | `F1` / `F2` | 设置 · 快捷键 / 性能面板 |
 
 完整快捷键见应用内「设置 → 快捷键」（`F1`）。

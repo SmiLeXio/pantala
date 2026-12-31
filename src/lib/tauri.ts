@@ -49,6 +49,11 @@ export const listDir = (path: string, options: ListOptions) =>
 
 export const readFile = (path: string) => invoke<FileContent>("read_file", { path });
 
+export const readBinaryFile = (path: string) => invoke<number[]>("read_binary_file", { path });
+
+export const writeBinaryFile = (path: string, data: number[]) =>
+  invoke<void>("write_binary_file", { path, data });
+
 export const writeFileAtomic = (
   path: string,
   content: string,
