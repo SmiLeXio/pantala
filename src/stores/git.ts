@@ -48,7 +48,7 @@ import {
 import { useTerminals } from "./terminal";
 import { useWorkspace } from "./workspace";
 import { perfStat } from "../lib/perf";
-import { notify } from "../lib/notify";
+import { notify, type NotifyAction } from "../lib/notify";
 
 export type SidebarMode = "explorer" | "git" | "search" | "db";
 export type GitView = "changes" | "history";
@@ -261,12 +261,120 @@ export function gitOperationStatus(
   return label;
 }
 
-function notifyFailure(label: string, err: unknown, key?: string) {
+interface FailureContext {
+  repo?: string | null;
+  retry?: () => void;
+}
+
+function executeGitErrorAction(
+  command: string,
+  appErr: Partial<AppError>,
+  context: FailureContext,
+  label: string,
+  navigate: () => void,
+): boolean {
+  const repo = context.repo ?? "";
+  switch (command) {
+    case "view-output":
+      useGit.getState().openOutput(appErr.outlogId ?? null);
+      return true;
+    case "retry":
+      if (!context.retry) return false;
+      context.retry();
+      return true;
+    case "pull":
+      if (!repo) return false;
+      void useGit.getState().pull(repo, "auto");
+      return true;
+    case "pull-rebase":
+      if (!repo) return false;
+      void useGit.getState().pull(repo, "rebase");
+      return true;
+    case "pull-merge":
+      if (!repo) return false;
+      void useGit.getState().pull(repo, "merge");
+      return true;
+    case "view-conflict": {
+      const first = repo ? useGit.getState().repos[repo]?.conflicted[0] : undefined;
+      useGit.getState().setSidebarMode("git");
+      useGit.getState().setGitView("changes");
+      if (first) void useWorkspace.getState().openFile(first.absPath);
+      return true;
+    }
+    case "commit":
+    case "stage-all":
+      navigate();
+      return true;
+    case "settings":
+      useWorkspace.getState().setSettingsOpen(true);
+      return true;
+    case "credentials":
+      notify.info("请在系统凭据管理器中更新 Git 凭据，然后重试", {
+        description: `${label}需要访问远程仓库的登录凭据`,
+      });
+      return true;
+    default:
+      return false;
+  }
+}
+
+function notifyFailure(label: string, err: unknown, key?: string, context: FailureContext = {}) {
   const appErr = err as Partial<AppError> | null;
   if (appErr && typeof appErr.code === "string" && typeof appErr.message === "string") {
+    const isGit = appErr.code.startsWith("git.");
+    const actions: NotifyAction[] = [];
+    const seen = new Set<string>();
+    const pushAction = (actionLabel: string, command: string, onClick: () => void) => {
+      if (seen.has(command)) return;
+      seen.add(command);
+      actions.push({ label: actionLabel, onClick, testId: `toast-action-${command}` });
+    };
+    const navigateToChanges = () => {
+      useGit.getState().setSidebarMode("git");
+      useGit.getState().setGitView("changes");
+    };
+    for (const action of appErr.actions ?? []) {
+      if (!action || typeof action.command !== "string") continue;
+      const handler = () =>
+        executeGitErrorAction(action.command, appErr, context, label, navigateToChanges);
+      // Probe support cheaply by command name; unsupported backend actions stay hidden
+      // so every rendered button actually does something.
+      const supported = new Set([
+        "view-output",
+        "retry",
+        "pull",
+        "pull-rebase",
+        "pull-merge",
+        "view-conflict",
+        "commit",
+        "stage-all",
+        "settings",
+        "credentials",
+      ]);
+      if (!supported.has(action.command)) continue;
+      if (action.command === "retry" && !context.retry) continue;
+      if (
+        (action.command === "pull" ||
+          action.command === "pull-rebase" ||
+          action.command === "pull-merge") &&
+        !context.repo
+      ) {
+        continue;
+      }
+      pushAction(action.label || action.command, action.command, handler);
+    }
+    if (isGit) {
+      pushAction("查看输出", "view-output", () =>
+        useGit.getState().openOutput(appErr.outlogId ?? null),
+      );
+    }
     notify.error(appErr.message, {
+      description:
+        appErr.title && appErr.title !== appErr.message ? appErr.title : undefined,
       detail: typeof appErr.detail === "string" && appErr.detail ? appErr.detail : undefined,
       key: key ?? `git-${label}-${appErr.code}`,
+      actions: actions.length > 0 ? actions : undefined,
+      duration: isGit ? 12000 : undefined,
     });
     return;
   }
@@ -319,7 +427,11 @@ export async function initGitEvents(): Promise<void> {
 }
 
 export const useGit = create<GitState>((set, get) => {
-  const op = async (label: string, fn: () => Promise<string | void>): Promise<boolean> => {
+  const op = async (
+    label: string,
+    fn: () => Promise<string | void>,
+    context?: FailureContext,
+  ): Promise<boolean> => {
     set({ busy: label });
     try {
       const msg = await fn();
@@ -328,7 +440,7 @@ export const useGit = create<GitState>((set, get) => {
       }
       return true;
     } catch (err) {
-      notifyFailure(label, err);
+      notifyFailure(label, err, undefined, context);
       return false;
     } finally {
       set({ busy: null });
@@ -346,7 +458,7 @@ export const useGit = create<GitState>((set, get) => {
         repos: { ...s.repos, [repo]: status },
       }));
     } catch (err) {
-      notifyFailure("刷新仓库状态", err, `git-refresh-${repo}`);
+      notifyFailure("刷新仓库状态", err, `git-refresh-${repo}`, { repo });
     }
   };
 
@@ -512,7 +624,7 @@ export const useGit = create<GitState>((set, get) => {
         notify.success(message);
         return true;
       } catch (err) {
-        notifyFailure("应用补丁", err);
+        notifyFailure("应用补丁", err, undefined, { repo: target.repo });
         return false;
       } finally {
         set({ busy: null });
@@ -538,7 +650,7 @@ export const useGit = create<GitState>((set, get) => {
           set({ commitDetail: { ...current, files, loading: false } });
         }
       } catch (err) {
-        notifyFailure("读取提交文件", err);
+        notifyFailure("读取提交文件", err, undefined, { repo });
         const current = get().commitDetail;
         if (current && current.commit.hash === commit.hash) {
           set({ commitDetail: { ...current, loading: false } });
@@ -556,7 +668,7 @@ export const useGit = create<GitState>((set, get) => {
         set({ branches, branchesRepo: repo });
       } catch (err) {
         set({ branches: [], branchesRepo: repo });
-        notifyFailure("读取分支", err);
+        notifyFailure("读取分支", err, undefined, { repo });
       }
     },
 
@@ -566,7 +678,7 @@ export const useGit = create<GitState>((set, get) => {
         set({ worktrees, worktreesRepo: repo });
       } catch (err) {
         set({ worktrees: [], worktreesRepo: repo });
-        notifyFailure("读取工作树", err);
+        notifyFailure("读取工作树", err, undefined, { repo });
       }
     },
 
@@ -582,7 +694,7 @@ export const useGit = create<GitState>((set, get) => {
         notify.success(`已创建工作树 ${name}`);
         return path;
       } catch (err) {
-        notifyFailure("新建工作树", err);
+        notifyFailure("新建工作树", err, undefined, { repo });
         return null;
       } finally {
         set({ busy: null });
@@ -614,7 +726,7 @@ export const useGit = create<GitState>((set, get) => {
         const code = appErr && typeof appErr.code === "string" ? appErr.code : "";
         const text = formatError(err);
         if (code !== "git.worktree_dirty") {
-          notifyFailure("移除工作树", err);
+          notifyFailure("移除工作树", err, undefined, { repo });
         }
         return { ok: false, code, text };
       } finally {
@@ -631,7 +743,7 @@ export const useGit = create<GitState>((set, get) => {
         notify.success("已清理失效工作树记录");
         return true;
       } catch (err) {
-        notifyFailure("清理失效工作树", err);
+        notifyFailure("清理失效工作树", err, undefined, { repo, retry: () => void get().pruneWorktrees(repo) });
         return false;
       } finally {
         set({ busy: null });
@@ -644,7 +756,7 @@ export const useGit = create<GitState>((set, get) => {
         await gitStage(repo, paths);
         await refreshRepo(repo);
         set((s) => ({ diffVersion: s.diffVersion + 1 }));
-      });
+      }, { repo });
     },
 
     async unstage(repo, paths) {
@@ -653,7 +765,7 @@ export const useGit = create<GitState>((set, get) => {
         await gitUnstage(repo, paths);
         await refreshRepo(repo);
         set((s) => ({ diffVersion: s.diffVersion + 1 }));
-      });
+      }, { repo });
     },
 
     async discard(repo, paths) {
@@ -663,7 +775,7 @@ export const useGit = create<GitState>((set, get) => {
         await refreshRepo(repo);
         set((s) => ({ diffVersion: s.diffVersion + 1 }));
         return "已丢弃更改";
-      });
+      }, { repo });
     },
 
     async ignorePath(repo, relPath) {
@@ -671,7 +783,7 @@ export const useGit = create<GitState>((set, get) => {
         await gitIgnorePath(repo, relPath);
         await refreshRepo(repo);
         return `已加入 .gitignore：${relPath}`;
-      });
+      }, { repo });
     },
 
     async commit(repo, message, amend) {
@@ -680,7 +792,7 @@ export const useGit = create<GitState>((set, get) => {
         await Promise.all([refreshRepo(repo), get().refreshLog(repo)]);
         const first = out.split("\n").find((l) => l.trim().length > 0)?.trim();
         return first ? `已提交：${first}` : "提交成功";
-      });
+      }, { repo });
     },
 
     async commitTracked(repo, message, amend) {
@@ -700,7 +812,7 @@ export const useGit = create<GitState>((set, get) => {
           await refreshRepo(repo);
           throw err;
         }
-      });
+      }, { repo });
     },
 
     async checkout(repo, name, dirtyMode) {
@@ -713,7 +825,7 @@ export const useGit = create<GitState>((set, get) => {
           get().refreshLog(repo),
         ]);
         return msg;
-      });
+      }, { repo });
     },
 
     async createBranch(repo, name) {
@@ -721,7 +833,7 @@ export const useGit = create<GitState>((set, get) => {
         const msg = await gitCreateBranch(repo, name);
         await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().loadWorktrees(repo)]);
         return msg;
-      });
+      }, { repo });
     },
 
     async renameBranch(repo, oldName, newName) {
@@ -734,7 +846,7 @@ export const useGit = create<GitState>((set, get) => {
           get().refreshLog(repo),
         ]);
         return msg;
-      });
+      }, { repo });
     },
 
     async deleteBranch(repo, name, force) {
@@ -742,7 +854,7 @@ export const useGit = create<GitState>((set, get) => {
         const msg = await gitDeleteBranch(repo, name, force);
         await Promise.all([get().loadBranches(repo), get().loadWorktrees(repo), get().refreshLog(repo)]);
         return msg;
-      });
+      }, { repo });
     },
 
     async fetch(repo) {
@@ -750,7 +862,7 @@ export const useGit = create<GitState>((set, get) => {
         const msg = await gitFetch(repo);
         await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().refreshLog(repo)]);
         return msg;
-      });
+      }, { repo, retry: () => void get().fetch(repo) });
     },
 
     async pull(repo, strategy = "auto") {
@@ -769,6 +881,13 @@ export const useGit = create<GitState>((set, get) => {
                 : undefined,
             detail: result.detail || undefined,
             key: `git-pull-conflict-${repo}`,
+            actions: [
+              {
+                label: "查看输出",
+                testId: "toast-action-view-output",
+                onClick: () => useGit.getState().openOutput(null),
+              },
+            ],
           });
         } else if (result.status !== "diverged") {
           notify.success(result.message);
@@ -777,7 +896,7 @@ export const useGit = create<GitState>((set, get) => {
       } catch (err) {
         // Even a failed pull (e.g. fetch/network error) may leave refs or worktree changed.
         await Promise.all([refreshRepo(repo), get().refreshLog(repo), get().loadBranches(repo)]);
-        notifyFailure("拉取", err);
+        notifyFailure("拉取", err, undefined, { repo, retry: () => void get().pull(repo, strategy) });
         return null;
       } finally {
         set({ busy: null });
@@ -789,7 +908,7 @@ export const useGit = create<GitState>((set, get) => {
         const msg = await gitPush(repo);
         await Promise.all([refreshRepo(repo), get().loadBranches(repo), get().refreshLog(repo)]);
         return msg;
-      });
+      }, { repo, retry: () => void get().push(repo) });
     },
 
     async mergeBranch(repo, branch) {
@@ -813,11 +932,25 @@ export const useGit = create<GitState>((set, get) => {
                 : undefined,
             detail: result.detail || undefined,
             key: `git-merge-conflict-${repo}`,
+            actions: [
+              {
+                label: "查看输出",
+                testId: "toast-action-view-output",
+                onClick: () => useGit.getState().openOutput(null),
+              },
+            ],
           });
         } else {
           notify.error(result.message, {
             detail: result.detail || undefined,
             key: `git-merge-failed-${repo}`,
+            actions: [
+              {
+                label: "查看输出",
+                testId: "toast-action-view-output",
+                onClick: () => useGit.getState().openOutput(null),
+              },
+            ],
           });
         }
         return { ok: true, result };
@@ -826,7 +959,7 @@ export const useGit = create<GitState>((set, get) => {
         const code = appErr && typeof appErr.code === "string" ? appErr.code : "";
         const text = formatError(err);
         if (code !== "git.merge_dirty") {
-          notifyFailure("合并分支", err);
+          notifyFailure("合并分支", err, undefined, { repo });
         }
         await Promise.all([
           refreshRepo(repo),
@@ -868,7 +1001,7 @@ export const useGit = create<GitState>((set, get) => {
           }
         }
         return msg;
-      });
+      }, { repo });
     },
 
     async operationAction(repo, action) {
@@ -897,6 +1030,13 @@ export const useGit = create<GitState>((set, get) => {
                 : undefined,
             detail: result.detail ?? undefined,
             key: `git-operation-${action}-${repo}`,
+            actions: [
+              {
+                label: "查看输出",
+                testId: "toast-action-view-output",
+                onClick: () => useGit.getState().openOutput(null),
+              },
+            ],
           });
         }
         return true;
@@ -906,7 +1046,10 @@ export const useGit = create<GitState>((set, get) => {
           get().refreshLog(repo),
           get().loadBranches(repo),
         ]);
-        notifyFailure(label, err);
+        notifyFailure(label, err, undefined, {
+          repo,
+          retry: () => void get().operationAction(repo, action),
+        });
         return false;
       } finally {
         set({ busy: null });

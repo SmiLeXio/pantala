@@ -7,6 +7,23 @@
 - 命名记录：[docs/naming.md](docs/naming.md)
 - 发版流程：[docs/release.md](docs/release.md)
 
+## 统一通知与 Git 层重构（M16 + M17）
+
+**M17 统一通知**
+- 引入 sonner（2.0.8），根组件挂载右下角 `Toaster`，通过 `styles/index.css` 的 Pantala CSS 变量跟随深 / 浅主题，最多同时显示 4 条；新增 `src/lib/notify.ts` 封装 `notify.error / success / info / warning / promise`，错误默认 6 秒、带「复制详情」，支持折叠详情、上下文动作与按 `类别 + 关键信息` 去重
+- 废弃自造 `GitToast` 与面板内散落的瞬时错误条 / 红块，全部改走统一 toast：Git 操作、文件保存 / 重命名 / 删除 / 新建、搜索与打开失败、终端启动失败、数据库连接 / 查询 / 导入失败、剪贴板提示等；批量保存失败聚合为「N 个文件保存失败」；表单校验、SQL 查询结果区、冲突引导、只读提示与状态栏保留原位
+
+**M16 Git 层重构（G0–G3）**
+- G0：新增统一 `git` 进程封装 `cmd.rs`（`-c core.quotepath=false -c color.ui=false -c core.editor=true`、`LC_ALL=C`、`GIT_TERMINAL_PROMPT=0`，只读命令加 `GIT_OPTIONAL_LOCKS=0` 与 15 秒超时，流式解析 stderr 进度）；`error.rs` 提供 11 类错误分类、中文文案与动作按钮；`outlog.rs` 环形输出日志（300 条）通过 `git://output` 事件推送到新增的底部「Git 输出」面板，可复制 / 清空 / 按错误 toast 定位
+- G1：读路径完全迁移到系统 `git` CLI：仓库发现用 `rev-parse --show-toplevel`，状态用 `git status --porcelain=v2 --branch -z`，日志用 `git log -z` 自定义字段，diff / 文件对 / 分支 / 工作树 / 提交文件均走 CLI；移除 `git2`（libgit2）依赖与旧读路径
+- G2：写操作按仓库串行队列（`queue.rs`），通过 `git://operation` 推送 started / progress / done / failed 与排队数，解析 Receiving objects、Resolving deltas、Writing objects 等阶段百分比；状态栏与 Git 侧栏显示「拉取中 45%」等进度；拉取支持 `auto`（读取 `pull.rebase` / `pull.ff`）/ `ff-only` / `merge` / `rebase`，分叉时返回 `diverged` 弹选择框，冲突返回正常冲突状态；设置面板新增 Git 拉取策略
+- G3：新增 `conflict.rs`：基于 `git ls-files -u -z` 返回冲突文件阶段与二进制标记，解决方式支持当前分支版本 / 传入版本 / 两者都保留（自实现 union 合并去标记）/ 标记已解决；merge / rebase / cherry-pick 支持继续、跳过（rebase）与放弃；前端冲突文件行、冲突引导与编辑器冲突横幅接入解决按钮，并说明 rebase 下 ours/theirs 语义对应
+- G4：Git 错误 toast 接入后端 `actions`（重试 / 先拉取 / 改用合并 / 改用变基 / 查看冲突 / 去设置 / 查看输出等）并统一追加「查看输出」；冲突与拉取结果提示附「查看输出」动作；更新 README 特性与技术栈
+
+**验证**
+- Rust 单元测试 35 项通过（错误分类 11 类、porcelain v2 解析、进度行解析、`ls-files -u` 阶段解析、union 冲突合并、路径安全校验等）；`pnpm exec tsc --noEmit` 与 `pnpm build` 通过
+- 说明：GUI 手动验收项（见 `docs/git-plan.md` 第 6 节）未通过自动化 UI 驱动逐项执行；建议在真实仓库中重点复测分叉拉取（rebase / merge）、rebase 冲突继续 / 跳过 / 放弃与推送非快进提示
+
 ## 体验优化（v0.1.4）
 
 - 数据库数据表编辑：表数据页支持双击 / `F2` / 右键编辑单元格（`Enter` 或失焦暂存、`Esc` 取消、`Shift+Enter` 换行），「设为 NULL」与撤销单格修改；「删除行 / 恢复行」先标记再统一保存；新增「保存 / 取消」工具栏按钮与未保存计数、标签脏标记；保存时按主键在单个事务中执行全部 UPDATE / DELETE，影响行数异常时回滚，且后端校验连接只读 / 全局写开关 / 表主键与列名，MySQL / PostgreSQL / SQLite 分别使用安全字面量转义；有未保存更改时禁用翻页 / 排序 / 过滤 / 刷新；只读连接、关闭全局写操作或表无主键时锁定编辑并提示原因
